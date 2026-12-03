@@ -25,7 +25,7 @@ import { FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
  * the same rules in the same order; only the rendering differs.
  */
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 /** Process exit codes. Documented in `sorosentinel help` and the README. */
 export const EXIT = {
