@@ -77,6 +77,7 @@ export const SNAPSHOT_LABEL: Record<SnapshotStatus, string> = {
   stale: "rejected: older than the maximum age (protection data stale)",
   from_future: "rejected: dated after the reference time",
   rollback: "rejected: version is lower than --min-version",
+  invalid_options: "rejected: snapshot options were invalid",
 };
 
 export const SNAPSHOT_HINT: Partial<Record<SnapshotStatus, string>> = {
@@ -89,6 +90,7 @@ export const SNAPSHOT_HINT: Partial<Record<SnapshotStatus, string>> = {
   stale: "download a fresh snapshot, or raise --max-age",
   from_future: "check --as-of and the system clock",
   rollback: "a newer snapshot was seen before; download the latest one",
+  invalid_options: "check that --max-age and --min-version are positive numbers",
 };
 
 const COMMANDS_HELP = `Commands
