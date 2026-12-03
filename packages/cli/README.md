@@ -27,16 +27,42 @@ not published to npm (see *Not done yet*).
 | hides findings | All findings, most severe first, with the operation number (it reports a signer change buried at operation 49 of 50). |
 | trusts an unpinned snapshot | `--snapshot` requires `--pin <id>=<key>`. Any rejection (stale, bad signature, rollback, wrong network…) is shown along with how to fix it. |
 
+## Lookalike addresses (`--known`)
+
+Address poisoning: someone sends you a tiny payment from an address whose
+first and last characters match one you use, hoping you copy it from your
+history later. Keep your own list and pass it:
+
+```text
+# ~/.stellar-known.txt — one address per line, label optional
+GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U  Exchange deposit
+GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR  me
+```
+
+```bash
+export SOROSENTINEL_KNOWN=~/.stellar-known.txt   # or -k <file> per run
+```
+
+Every address in the transaction (balance changes, signers, merge
+destinations, contracts, finding facts) is marked `known`, `unlisted`, or
+`LOOKALIKE`. An address counts as a lookalike when it differs from a book entry
+but shares at least 3 characters after the version letter at the start and 3
+at the end. The shared ends are bracketed so the differing middle stands out.
+A lookalike exits 1 like a finding (unless `--fail-on none`). The check runs
+locally, sends nothing, and says nothing about who controls an address. A
+book that contains a secret key is refused without echoing it. A bad line is
+reported with its line number. An empty book is shown as such, never as a pass.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | No issues found (every check ran) |
-| 1 | Findings at or above `--fail-on` (default: any) |
+| 1 | Findings at or above `--fail-on` (default: any), or a lookalike address |
 | 2 | Usage or input error: empty input, not base64, an account address or tx hash instead of an envelope, a secret key, conflicting `--network`… |
 | 3 | Partial: some checks did not run (offline without a snapshot, this is the usual result) |
 | 4 | Unanalyzable: base64 that does not decode as an envelope or authorization entry |
-| 5 | Configuration error: snapshot or input file missing or unreadable, RPC on another network |
+| 5 | Configuration error: snapshot, address book or input file missing or unreadable, a bad address-book line, RPC on another network |
 
 `--json` prints a `sorosentinel.cli.check/1` document (or `sorosentinel.cli.error/1`
 for errors) on stdout, with the same exit code. Amounts are strings.

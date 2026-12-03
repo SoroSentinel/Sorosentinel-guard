@@ -123,6 +123,9 @@ Options
       --pin <id>=<key>    Snapshot public key (G... or 64 hex); repeatable
       --min-version <n>   Refuse snapshots older than this version
       --max-age <sec>     Snapshot maximum age (default 900)
+  -k, --known <file>      Your address book: one address per line, optional
+                          label after it. Flags lookalike addresses.
+                          Env: SOROSENTINEL_KNOWN
       --as-of <time>      Reference time, ISO 8601 (default: now)
       --timeout <ms>      Per-request network timeout (default 10000)
       --offline           Ignore RPC and Intel settings from the environment
@@ -207,6 +210,19 @@ Run "sorosentinel help" for every option.`,
   duplicatePin: (id: string) => `--pin names key id "${id}" twice.`,
   insecureUrl: (flag: string) => `${flag} must be an https URL (http is allowed only for localhost).`,
   badUrl: (flag: string) => `${flag} is not a valid URL.`,
+
+  // Address book (--known).
+  bookSecret: (path: string) =>
+    `Refused: ${path} contains a Stellar secret key. An address book holds public addresses only; remove the key and move any funds it controls.`,
+  bookBadLine: (path: string, line: number) =>
+    `${path} line ${line} does not start with a valid G..., M... or C... address. Format: one address per line, optional label after it, # for comments.`,
+  bookTooMany: (max: number) => `The address book has more than ${max} entries.`,
+  bookNotProvided: "not provided; pass --known <file> to compare addresses with your own list",
+  bookEmpty: "the file has no addresses, so nothing was compared",
+  bookDuplicates: (n: number) => `${n} duplicate line${n === 1 ? "" : "s"} ignored`,
+  bookLookalike:
+    "shares its first and last characters with an address in your book but is a different address. Compare every character before sending.",
+  bookNotListed: "not in your address book",
 
   // Configuration problems (exit 5).
   fileNotFound: (path: string) => `File not found: ${path}`,

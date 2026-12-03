@@ -16,11 +16,12 @@ import {
   type Severity,
 } from "@sorosentinel/guard-core";
 
+import { addressesOf, checkBook, parseBook, type AddressBookReport, type BookEntry } from "./addressbook.ts";
 import { checkEndpoint, probeNetwork } from "./endpoint.ts";
 import { classify, identifyOtherXdr, type Classified } from "./input.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
 import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
-import { COLOR, PLAIN, renderAuthEntry, renderTransaction, type ReportContext } from "./render.ts";
+import { COLOR, PLAIN, renderAddressBook, renderAuthEntry, renderTransaction, type ReportContext } from "./render.ts";
 import { parsePins, readSnapshot } from "./snapshot.ts";
 import { COMMANDS, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
 
@@ -70,6 +71,7 @@ const OPTIONS = {
   color: { type: "boolean" },
   "no-color": { type: "boolean" },
   file: { type: "string", short: "f" },
+  known: { type: "string", short: "k" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -162,6 +164,7 @@ interface Settings {
   rpc: { url: string; display: string } | null;
   intel: { url: string; display: string } | null;
   snapshot: { path: string; pins: Record<string, Uint8Array>; minVersion: number | undefined; maxAge: number } | null;
+  known: string | null;
 }
 
 async function check(io: Io, values: Values, positionals: string[]): Promise<number> {
@@ -195,6 +198,7 @@ async function check(io: Io, values: Values, positionals: string[]): Promise<num
       ...(settings.snapshot.minVersion === undefined ? {} : { minVersion: settings.snapshot.minVersion }),
     };
   }
+  const book = settings.known === null ? null : loadBook(io, settings.known);
   if (settings.intel !== null) ctx.intel = { url: settings.intel.url, timeoutMs: settings.timeoutMs, fetch: io.fetch };
 
   // Ask the RPC node which network it serves before sending it anything about the transaction.
@@ -224,16 +228,22 @@ async function check(io: Io, values: Values, positionals: string[]): Promise<num
   if (txResult.status !== "unanalyzable" || txResult.unanalyzableReason !== "decode_failed") {
     const decoded = decodeEnvelope(classified.base64, network.passphrase);
     report.tx = decoded.ok ? decoded.tx : null;
-    const exitCode = exitFor(txResult.status, txResult.findings, settings.failOn);
-    emit(io, settings, exitCode, "transaction", classified, network.source, network.passphrase, txResult, () => renderTransaction(txResult, report, style));
+    const ab = book === null ? null : checkBook(addressesOf(txResult), book.entries);
+    const exitCode = withBook(exitFor(txResult.status, txResult.findings, settings.failOn), ab, settings.failOn);
+    emit(io, settings, exitCode, "transaction", classified, network.source, network.passphrase, txResult, ab, () =>
+      renderTransaction(txResult, report, style) + bookText(ab, book, style),
+    );
     return exitCode;
   }
 
   // Not an envelope: maybe the authorization entry a dApp asks a wallet to sign.
   const entry = analyzeAuthEntry(classified.base64, ctx);
   if (entry.status !== "unanalyzable") {
-    const exitCode = exitFor(entry.status, entry.findings, settings.failOn);
-    emit(io, settings, exitCode, "auth_entry", classified, network.source, network.passphrase, entry, () => renderAuthEntry(entry, report, style));
+    const ab = book === null ? null : checkBook(addressesOf(entry), book.entries);
+    const exitCode = withBook(exitFor(entry.status, entry.findings, settings.failOn), ab, settings.failOn);
+    emit(io, settings, exitCode, "auth_entry", classified, network.source, network.passphrase, entry, ab, () =>
+      renderAuthEntry(entry, report, style) + bookText(ab, book, style),
+    );
     return exitCode;
   }
 
@@ -242,7 +252,7 @@ async function check(io: Io, values: Values, positionals: string[]): Promise<num
     throw new CliError(EXIT.usage, "other_xdr", T.otherXdr(other, T.otherXdrNote[other] ?? ""));
   }
   // Undecodable: still a result, so --json consumers get the standard shape and exit 4.
-  emit(io, settings, EXIT.unanalyzable, "transaction", classified, network.source, network.passphrase, txResult, () =>
+  emit(io, settings, EXIT.unanalyzable, "transaction", classified, network.source, network.passphrase, txResult, null, () =>
     renderTransaction(txResult, report, style) + `\n${T.notXdr}\n`,
   );
   return EXIT.unanalyzable;
@@ -257,6 +267,7 @@ function emit(
   networkSource: NetworkSource,
   passphrase: string,
   result: AnalysisResult | AuthEntryAnalysisResult,
+  addressBook: AddressBookReport | null,
   human: () => string,
 ): void {
   if (!settings.json) {
@@ -272,6 +283,7 @@ function emit(
     network: { name: networkName(passphrase), passphrase, source: networkSource },
     asOf: settings.asOf.toISOString(),
     result,
+    addressBook,
   };
   io.out(JSON.stringify(doc, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v), 2) + "\n");
 }
@@ -432,6 +444,7 @@ function readSettings(io: Io, values: Values): Settings {
     rpc: endpoint("rpc", "SOROSENTINEL_RPC_URL"),
     intel: endpoint("intel", "SOROSENTINEL_INTEL_URL"),
     snapshot,
+    known: str("known") ?? (io.env["SOROSENTINEL_KNOWN"]?.trim() || null),
   };
 }
 
@@ -451,4 +464,37 @@ function codes(io: Io, json: boolean): number {
   for (const [code, text] of notChecked) lines.push(`  ${code.padEnd(width)}${text}`);
   io.out(lines.join("\n") + "\n");
   return EXIT.noIssues;
+}
+
+// ---------------------------------------------------------------- address book
+
+interface LoadedBook {
+  entries: BookEntry[];
+  duplicates: number;
+}
+
+function loadBook(io: Io, path: string): LoadedBook {
+  const r = io.readFile(path, MAX_INPUT_BYTES);
+  if (!r.ok) throw fileError(path, r.reason, MAX_INPUT_BYTES);
+  const parsed = parseBook(r.text);
+  if (parsed.ok) return parsed;
+  const shown = path.replace(/[\p{Cc}\p{Cf}]/gu, "");
+  switch (parsed.error) {
+    case "secret_key":
+      throw new CliError(EXIT.config, "address_book_secret_key", T.bookSecret(shown));
+    case "bad_line":
+      throw new CliError(EXIT.config, "address_book_bad_line", T.bookBadLine(shown, parsed.line));
+    case "too_many":
+      throw new CliError(EXIT.config, "address_book_too_large", T.bookTooMany(parsed.max));
+  }
+}
+
+/** A lookalike counts like a finding: it fails unless --fail-on none, and never rescues an unanalyzable input. */
+function withBook(code: number, ab: AddressBookReport | null, failOn: FailOn): number {
+  if (code === EXIT.unanalyzable || ab === null || ab.lookalikes === 0 || failOn === "none") return code;
+  return EXIT.findings;
+}
+
+function bookText(ab: AddressBookReport | null, book: LoadedBook | null, style: typeof COLOR): string {
+  return book === null || ab === null ? renderAddressBook(null, 0, style) : renderAddressBook(ab, book.duplicates, style);
 }

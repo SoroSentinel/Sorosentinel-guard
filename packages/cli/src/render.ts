@@ -13,6 +13,7 @@ import type {
 } from "@sorosentinel/guard-core";
 import type { DecodedTransaction } from "@sorosentinel/guard-core";
 
+import type { AddressBookReport } from "./addressbook.ts";
 import type { Sep7Context } from "./input.ts";
 import {
   NOT_CHECKED_DESCRIPTION,
@@ -377,4 +378,48 @@ function notCheckedSection(r: Report, codes: readonly NotChecked[]): void {
     const hint = NOT_CHECKED_HINT[c];
     if (hint !== undefined) r.line(r.s.dim(`→ ${hint}`), 4);
   }
+}
+
+/**
+ * The address-book section. Every address is printed in full with the
+ * matching characters marked, because the shortened form is exactly what the
+ * lookalike was made to match.
+ */
+export function renderAddressBook(ab: AddressBookReport | null, duplicates: number, s: Style): string {
+  const lines: string[] = [""];
+  if (ab === null) {
+    lines.push(`${s.bold("Address book")}  ${s.dim(T.bookNotProvided)}`);
+    return lines.join("\n") + "\n";
+  }
+  const head = `Address book (${ab.entries} entr${ab.entries === 1 ? "y" : "ies"}${ab.lookalikes > 0 ? `, ${ab.lookalikes} lookalike${ab.lookalikes === 1 ? "" : "s"}` : ""})`;
+  lines.push(s.bold(head));
+  if (duplicates > 0) lines.push(`  ${s.dim(T.bookDuplicates(duplicates))}`);
+  if (ab.entries === 0) {
+    lines.push(`  ${s.yellow(T.bookEmpty)}`);
+    return lines.join("\n") + "\n";
+  }
+  const order = { lookalike: 0, known: 1, not_in_book: 2 } as const;
+  for (const m of [...ab.matches].sort((a, b) => order[a.status] - order[b.status])) {
+    switch (m.status) {
+      case "lookalike":
+        lines.push(`  ${s.red(s.bold("LOOKALIKE"))} ${mark(m.address, m.prefix, m.suffix, s)}`);
+        lines.push(`            ${s.dim("your book")} ${mark(m.resembles, m.prefix, m.suffix, s)}${m.label === "" ? "" : `  ${s.dim(`(${m.label})`)}`}`);
+        lines.push(`            ${s.dim(`first ${m.prefix + 1} and last ${m.suffix} characters match; `)}${T.bookLookalike}`);
+        break;
+      case "known":
+        lines.push(`  ${s.cyan("known    ")} ${m.address}${m.label === "" ? "" : `  ${s.dim(`(${m.label})`)}`}`);
+        break;
+      case "not_in_book":
+        lines.push(`  ${s.dim("unlisted ")} ${m.address}  ${s.dim(T.bookNotListed)}`);
+        break;
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** Brackets the shared ends so the differing middle stands out even without color. */
+function mark(address: string, prefix: number, suffix: number, s: Style): string {
+  const head = address.slice(0, prefix + 1);
+  const tail = address.slice(address.length - suffix);
+  return `${s.bold(head)}[${s.yellow(address.slice(prefix + 1, address.length - suffix))}]${s.bold(tail)}`;
 }
