@@ -9,9 +9,10 @@ import {
 } from "@sorosentinel/guard-core";
 
 import { parseBook, type AddressBookReport } from "./addressbook.ts";
+import { parseAuditAddress, renderAudit, runAudit } from "./audit.ts";
 import { checkEndpoint } from "./endpoint.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
-import { networkName, type NetworkSource } from "./network.ts";
+import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
 import { COLOR, PLAIN, renderAddressBook, renderAuthEntry, renderTransaction, type ReportContext } from "./render.ts";
 import { parsePins, readSnapshot } from "./snapshot.ts";
 import {
@@ -27,7 +28,7 @@ import {
   type CheckRun,
   type FailOn,
 } from "./check.ts";
-import { COMMANDS, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
+import { COMMANDS, AUDIT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
 
 export { EXIT, VERSION };
 export { exitFor } from "./check.ts";
@@ -51,6 +52,7 @@ const OPTIONS = {
   "no-color": { type: "boolean" },
   file: { type: "string", short: "f" },
   known: { type: "string", short: "k" },
+  asset: { type: "string", multiple: true },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -94,6 +96,7 @@ async function run(io: Io): Promise<number> {
   if (values["help"] === true || command === "help") return print(io, T.usage + "\n");
   if (command === "version") return print(io, `sorosentinel ${VERSION}\n`);
   if (command === "codes") return codes(io, values["json"] === true);
+  if (command === "audit") return audit(io, values, positionals);
   return check(io, values, positionals);
 }
 
@@ -331,6 +334,38 @@ function readSettings(io: Io, values: Values): Settings {
     snapshot,
     known: str("known") ?? (io.env["SOROSENTINEL_KNOWN"]?.trim() || null),
   };
+}
+
+// ---------------------------------------------------------------- audit
+
+async function audit(io: Io, values: Values, positionals: string[]): Promise<number> {
+  if (positionals.length !== 1) throw new CliError(EXIT.usage, "missing_address", AUDIT.auditNeedsAddress);
+  const settings = readSettings(io, values);
+  const network = resolveNetwork(settings.networkFlag, null, io.env["SOROSENTINEL_NETWORK"]);
+  if (!network.ok) {
+    throw network.error === "unknown_name"
+      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
+      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
+  }
+  parseAuditAddress(positionals[0] ?? "");
+  if (settings.rpc === null) throw new CliError(EXIT.config, "rpc_required", AUDIT.needsRpc);
+
+  const assets = Array.isArray(values["asset"]) ? (values["asset"] as string[]) : [];
+  const book = settings.known === null ? null : loadBook(io, settings.known);
+  const run = await runAudit({
+    address: positionals[0] ?? "",
+    networkPassphrase: network.passphrase,
+    networkSource: network.source,
+    rpc: settings.rpc,
+    assets,
+    book: book?.entries ?? null,
+    timeoutMs: settings.timeoutMs,
+    fetch: io.fetch,
+    failOn: settings.failOn,
+  });
+  if (settings.json) io.out(jsonify(run.document) + "\n");
+  else io.out(renderAudit(run.document, settings.color ? COLOR : PLAIN));
+  return run.exitCode;
 }
 
 // ---------------------------------------------------------------- codes

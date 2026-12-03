@@ -95,6 +95,7 @@ export const SNAPSHOT_HINT: Partial<Record<SnapshotStatus, string>> = {
 
 const COMMANDS_HELP = `Commands
   check [input]   Check a transaction before you sign it (the default command)
+  audit <G...>    Report how an account can be authorized today
   codes           List every finding and not-checked code
   help            Show this help
   version         Print the version`;
@@ -248,4 +249,63 @@ Run "sorosentinel help" for every option.`,
   authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
 } as const;
 
-export const COMMANDS = ["check", "codes", "help", "version"] as const;
+export const COMMANDS = ["check", "audit", "codes", "help", "version"] as const;
+
+/** `sorosentinel audit` output. Facts read from one ledger entry, never a judgment. */
+export const AUDIT = {
+  title: "Account control:",
+  muxed: "Input was a muxed M... address; this audit uses its underlying G... account.",
+  network: "Network",
+  ledger: "Latest ledger",
+  lastModified: "entry last modified in ledger",
+  thresholds: "Thresholds",
+  master: "master",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  flags: "Flags",
+  homeDomain: "Home domain",
+  sponsorship: "Sponsorship",
+  sponsoredOut: "sponsoring",
+  sponsoredIn: "sponsored",
+  signers: "Signers",
+  noSigners: "none beyond the master key",
+  signerWeight: "weight",
+  observations: "Observations",
+  noObservations: "none",
+  cautionMark: "!",
+  infoMark: "-",
+  observation: {
+    master_weight_zero_with_signers: "Master weight is 0 and signers exist, so the listed signers authorize this account.",
+    signer_alone_meets_high: "One signer's weight on its own meets the high threshold.",
+    pre_auth_tx_signer: "A pre-authorized transaction hash is a signer; anyone holding the matching transaction can authorize it.",
+    hash_x_signer: "A hash(x) signer is present; whoever knows the preimage can authorize.",
+    signed_payload_signer: "An ed25519 signed-payload signer is present.",
+    auth_flags: "Account authorization flags:",
+    home_domain: "Home domain recorded on the account:",
+    signer_lookalike:
+      "A signer shares its first and last characters with an address-book entry but is a different address; it resembles",
+  },
+  trustlines: "Trustlines",
+  trustlinesNotEnumerated:
+    "Trustlines: not enumerated (RPC cannot list them without their keys); pass --asset CODE:ISSUER for each trustline to read.",
+  trustlinesHint: "pass repeatable --asset CODE:ISSUER to read those trustlines",
+  trustlineMissing: "not found on this account",
+  trustlineBalance: "balance/limit",
+  notChecked: "Not checked",
+  notCheckedText: "NC-TRUSTLINES, trustlines were not enumerated",
+  addressBook: "Address-book lookalike signers:",
+  lookalikes: "share both ends with a book entry and are a different address",
+  attribution: "Facts read from the ledger entry at the stated ledger; an indicator, not a determination of intent or wrongdoing.",
+  none: "none",
+  invalidAddress: (v: string) => `"${v}" is not a G... account or M... muxed address.`,
+  accountNotFound: (n: string) => `No account ledger entry on ${n}.`,
+  accountNotFoundHint: (n: string) =>
+    n === "public" ? "Check that the address is right, or try --network testnet." : "Check that the address is right, or try --network public.",
+  tooManyAssets: (max: number) => `--asset may be given at most ${max} times.`,
+  badAsset: (v: string) => `"${v}" is not CODE:ISSUER (an asset code is 1-12 ASCII letters or digits).`,
+  rpcFailure: (display: string, detail: string) => `The RPC endpoint ${display} could not read the ledger (${detail}).`,
+  unanalyzable: (what: string) => `The endpoint's reply could not be read (${what}); nothing was assumed.`,
+  needsRpc: "--rpc is required: audit reads the account's ledger entry. No ledger data is fetched without it.",
+  auditNeedsAddress: 'Usage: sorosentinel audit <G...> --rpc <https url>',
+} as const;

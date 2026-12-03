@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- CLI `audit <G…> --rpc <https url>`: reads an account's ledger entry from Stellar RPC and reports thresholds, signers (ed25519, pre-auth tx, hash(x), signed payload), authorization flags, home domain (sanitized), sponsorship, and lookalike signers against `--known`. Observations are structured facts about control, never a judgment. Trustlines are reported as not enumerated (`NC-TRUSTLINES`) unless `--asset CODE:ISSUER` reads them; `--json` prints `sorosentinel.cli.audit/1`. Refuses `S…` seeds without echoing them.
+
 - MCP server (`packages/mcp`, `sorosentinel-mcp`): stdio JSON-RPC exposing `check_transaction`, `check_auth_entry` and `explain_codes` over the CLI's analysis path, with no dependency beyond the workspace. Offline unless started with `--rpc`/`--intel`; refuses secret keys without echoing them.
 
 - CLI `--known <file>` (or `SOROSENTINEL_KNOWN`): compares every address in a transaction with your address book and flags lookalikes that share an entry's first and last characters (address poisoning). Exits 1 on a lookalike.

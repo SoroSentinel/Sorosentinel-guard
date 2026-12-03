@@ -10,6 +10,7 @@ pbpaste | node packages/cli/src/bin.ts check
 node packages/cli/src/bin.ts check -f tx.txt --network testnet
 node packages/cli/src/bin.ts check 'web+stellar:tx?xdr=…&network_passphrase=…'
 node packages/cli/src/bin.ts codes          # what every finding code means
+node packages/cli/src/bin.ts audit G… --rpc https://…   # how an account is controlled today
 ```
 
 Node 22.18+ or 23.6+ runs the TypeScript directly. On 22.12–22.17, add
@@ -53,16 +54,39 @@ locally, sends nothing, and says nothing about who controls an address. A
 book that contains a secret key is refused without echoing it. A bad line is
 reported with its line number. An empty book is shown as such, never as a pass.
 
+## Account audit (`audit`)
+
+`sorosentinel audit <G…> --rpc <https url>` reads the account's ledger entry
+from Stellar RPC (`getLedgerEntries`) and reports how the account can be
+authorized today: thresholds (master/low/medium/high), signers with their
+weights and types, authorization flags, home domain (sanitized), sponsorship
+counts, and structured observations — master weight 0 with signers, a signer
+whose weight alone meets the high threshold, pre-authorized-transaction and
+hash(x) signers, signed-payload signers, and signers that are lookalikes of
+`--known` entries. It does not use Horizon.
+
+RPC cannot list trustlines without their keys, so the output says trustlines
+were **not enumerated** (`NC-TRUSTLINES`). Pass repeatable
+`--asset CODE:ISSUER` to read specific ones; each is reported as present with
+its balance and limit, or `not found on this account`.
+
+Exits 1 when an observation is marked as caution (unless `--fail-on none`),
+2 for a malformed address or asset, 4 when no ledger entry exists on that
+network (with a hint to try the other network) or the entry cannot be decoded,
+and 5 when `--rpc` is missing, unreachable, or serves a different network.
+`--json` prints a `sorosentinel.cli.audit/1` document. As with `check`, an
+`S…` seed in the address or an asset is refused and never echoed.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | No issues found (every check ran) |
-| 1 | Findings at or above `--fail-on` (default: any), or a lookalike address |
+| 1 | Findings at or above `--fail-on` (default: any), a lookalike address, or a caution observation from `audit` |
 | 2 | Usage or input error: empty input, not base64, an account address or tx hash instead of an envelope, a secret key, conflicting `--network`… |
 | 3 | Partial: some checks did not run (offline without a snapshot, this is the usual result) |
-| 4 | Unanalyzable: base64 that does not decode as an envelope or authorization entry |
-| 5 | Configuration error: snapshot, address book or input file missing or unreadable, a bad address-book line, RPC on another network |
+| 4 | Unanalyzable: base64 that does not decode as an envelope or authorization entry; no ledger entry for the account; an entry that cannot be decoded |
+| 5 | Configuration error: snapshot, address book or input file missing or unreadable, a bad address-book line, RPC on another network, RPC missing/unreachable for `audit` |
 
 `--json` prints a `sorosentinel.cli.check/1` document (or `sorosentinel.cli.error/1`
 for errors) on stdout, with the same exit code. Amounts are strings.
