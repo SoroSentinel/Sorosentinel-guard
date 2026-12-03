@@ -32,7 +32,8 @@ import {
   type CheckRun,
   type FailOn,
 } from "./check.ts";
-import { COMMANDS, ALLOWANCES, AUDIT, CONTRACT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T, WATCH } from "./text.ts";
+import { COMMANDS, ALLOWANCES, AUDIT, CONTRACT, FINDING_DESCRIPTION, LINK, NOT_CHECKED_DESCRIPTION, T, WATCH } from "./text.ts";
+import { checkUrl } from "./link.ts";
 
 export { EXIT, VERSION };
 export { exitFor } from "./check.ts";
@@ -111,7 +112,27 @@ async function run(io: Io): Promise<number> {
   if (command === "contract") return contract(io, values, positionals);
   if (command === "watch") return watch(io, values, positionals);
   if (command === "allowances") return allowances(io, values, positionals);
+  if (command === "link") return link(io, values, positionals);
   return check(io, values, positionals);
+}
+
+// ---------------------------------------------------------------- link
+
+async function link(io: Io, values: Values, positionals: string[]): Promise<number> {
+  const raw = await readInput(io, values, positionals);
+  if (raw === null) {
+    io.err(T.welcome + "\n");
+    return EXIT.usage;
+  }
+  const network = typeof values["network"] === "string" ? values["network"] : undefined;
+  const url = checkUrl(raw.text, { network, fromArgs: raw.fromArgs });
+  if (values["json"] === true) {
+    io.out(JSON.stringify({ schema: "sorosentinel.cli.link/1", version: VERSION, url }, null, 2) + "\n");
+  } else {
+    io.out(url + "\n");
+    if (io.stdoutIsTTY) io.err(LINK.note + "\n");
+  }
+  return EXIT.noIssues;
 }
 
 function print(io: Io, text: string): number {

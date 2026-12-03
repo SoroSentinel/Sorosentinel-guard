@@ -204,7 +204,7 @@ function authEntryRun(result: AuthEntryAnalysisResult, req: CheckRequest, base: 
 }
 
 /** Turns every non-XDR classification into the matching input error. */
-function expectXdr(input: Classified, fromArgs: boolean): XdrClassified {
+export function expectXdr(input: Classified, fromArgs: boolean): XdrClassified {
   const fail = (code: string, message: string, note: string | null = null) => new CliError(EXIT.usage, code, message, note);
   switch (input.kind) {
     case "xdr":

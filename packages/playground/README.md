@@ -34,12 +34,34 @@ opening that link repeats the check. Browsers never send the part after `#` to
 a server. Only an envelope or a SEP-7 link is written there; any other input
 clears it. A wallet or dApp can link users straight to a check the same way.
 
+## Check in SoroSentinel links
+
+Any wallet, dApp, explorer or bug report can link straight to a check:
+
+```text
+https://sorosentinel.github.io/Sorosentinel-guard/#tx=<URL-encoded envelope or web+stellar:tx link>&network=<public|testnet|futurenet|standalone>
+```
+
+`network` is optional; without it the page uses the input's own passphrase,
+then public. Build the URL with `sorosentinel link` from a terminal, or with
+`checkUrl()` from `@sorosentinel/cli` in code: both refuse anything the page
+would refuse. A badge to put next to the link:
+
+```markdown
+[![Check in SoroSentinel](https://raw.githubusercontent.com/SoroSentinel/Sorosentinel-guard/main/media/check-in-sorosentinel.svg)](https://sorosentinel.github.io/Sorosentinel-guard/#tx=…)
+```
+
+```html
+<a href="https://sorosentinel.github.io/Sorosentinel-guard/#tx=…"><img src="https://raw.githubusercontent.com/SoroSentinel/Sorosentinel-guard/main/media/check-in-sorosentinel.svg" alt="Check in SoroSentinel" width="186" height="20"></a>
+```
+
 ## Build and test
 
 ```bash
 make playground                   # bundles into packages/playground/dist
 pnpm --filter @sorosentinel/guard-playground test
 python3 packages/playground/scripts/browser-check.py packages/playground/dist /tmp/shots   # optional, needs Playwright
+python3 packages/playground/scripts/record-demo.py packages/playground/dist media          # re-record the README clip; needs Playwright and ffmpeg
 ```
 
 `browser-check.py` serves `dist/`, clicks every example in light mode, dark mode

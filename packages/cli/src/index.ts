@@ -33,3 +33,5 @@ export {
   STATUS_NOTE,
   T as CLI_TEXT,
 } from "./text.ts";
+export { LINK_NETWORKS, MAX_LINK_FRAGMENT, PLAYGROUND_URL, checkUrl } from "./link.ts";
+export type { LinkNetwork, LinkOptions } from "./link.ts";

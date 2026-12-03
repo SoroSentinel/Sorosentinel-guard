@@ -18,6 +18,7 @@ sorosentinel contract C… --rpc https://… --scanner sorosentinel-scan
 sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
 sorosentinel watch G… --rpc https://… --webhook https://…/events
 sorosentinel allowances G… --rpc https://… --intel https://…
+sorosentinel link -f tx.txt   # a web playground URL that repeats this check
 ```
 
 The npm package is built and tested in CI, but its first release is still
@@ -185,6 +186,23 @@ listed as not checked; nothing is truncated. `--json` prints
 current_ledger)` envelope for one listed row and prints it as XDR. It is never
 signed, submitted, or sent anywhere; review it and sign in your wallet. The CLI
 never asks for a key, and an `S…` seed is refused without being echoed.
+
+## Playground links (`link`)
+
+`sorosentinel link <input>` prints a URL to the
+[web playground](https://sorosentinel.github.io/Sorosentinel-guard/) that
+repeats the check when opened. Paste it in an issue, a support chat or a
+review, and the other person sees the same result without installing anything.
+
+The transaction goes after the `#`, which browsers never send to a server. JSON
+input is reduced to its envelope, so other fields in the JSON never appear in
+the URL. A SEP-7 link is kept whole. The network comes from `--network` or from
+the input's own passphrase; a custom passphrase is refused, because the page
+would otherwise assume public. Everything `check` refuses (a secret key, an
+address, a hash, broken base64) is refused here with the same message, and no
+URL is printed. `--json` prints a `sorosentinel.cli.link/1` document.
+`checkUrl()` is exported for wallets and dApps that want to build the same
+link in code.
 
 ## Exit codes
 
