@@ -1,9 +1,11 @@
 # `sorosentinel`: check a Stellar transaction before you sign it
 
-A command-line front end for Guard. Paste a transaction (base64 XDR, a SEP-7
-`web+stellar:tx?…` link, or JSON with an `xdr` field) and see what it does to
-each account, which checks fired, and what was **not** checked. No wallet
-integration needed.
+The command-line front end for Guard. Paste a transaction (base64 XDR, a SEP-7
+`web+stellar:tx?…` link, or JSON with an `xdr` field) and it shows what the
+transaction does to each account, which checks fired, and what was **not**
+checked. You don't need a wallet integration. The same checks also run in the
+[web playground](https://sorosentinel.github.io/Sorosentinel-guard/), with
+nothing to install.
 
 ```bash
 npm install -g sorosentinel        # or run once: npx sorosentinel check …
@@ -15,16 +17,18 @@ sorosentinel audit G… --rpc https://…   # how an account is controlled today
 sorosentinel contract C… --rpc https://… --scanner sorosentinel-scan
 sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
 sorosentinel watch G… --rpc https://… --webhook https://…/events
+sorosentinel allowances G… --rpc https://… --intel https://…
 ```
 
-Needs Node 22.12 or later. The package also installs `sorosentinel-mcp`, the
-stdio MCP server, so an AI assistant can run the same checks
-(`npx -p sorosentinel sorosentinel-mcp`). Its only dependency is the pinned
-`@stellar/stellar-sdk`.
+The npm package is built and tested in CI, but its first release is still
+pending. Until then, run it from a clone: `node packages/cli/src/bin.ts …`.
+Node 22.18+ and 23.6+ run the TypeScript directly; on 22.12 to 22.17, add
+`--experimental-strip-types`.
 
-From a clone, without installing: `node packages/cli/src/bin.ts …` (Node
-22.18+ or 23.6+ runs the TypeScript directly; on 22.12–22.17 add
-`--experimental-strip-types`).
+The installed package needs Node 22.12 or later. It also installs
+`sorosentinel-mcp`, the stdio MCP server, so an AI assistant can run the same
+checks (`npx -p sorosentinel sorosentinel-mcp`). Its only dependency is the
+pinned `@stellar/stellar-sdk`.
 
 ### Building the npm package
 
@@ -34,27 +38,27 @@ make package-check    # packs it, installs the tarball in an empty folder, runs 
 npm publish packages/cli/dist --access public
 ```
 
-The build bundles the CLI, the MCP server and guard-core into plain ESM and
-refuses to finish if any `.ts` or workspace import is left, if a file uses
-`eval`, if a bin has no shebang, or if the CLI's `VERSION` differs from
-`package.json`.
+The build bundles the CLI, the MCP server and guard-core into plain ESM. It
+stops with an error if a `.ts` or workspace import is left over, if a file
+uses `eval`, if a bin has no shebang, or if the CLI's `VERSION` differs from
+`package.json`. `make package-check` runs in CI on every pull request.
 
 ## What it guarantees
 
-| It never… | Which means |
+| It never… | So |
 |---|---|
 | says "safe" | The best status is `No issues found`, always next to the list of what was not checked. A test lints every string the CLI can print against Intel's blocklist and the word "safe". |
 | sends anything by default | It is offline unless you pass `--rpc` or `--intel`. With `--rpc` it first asks the node which network it serves (`getNetwork`), and refuses to simulate on the wrong one. |
 | accepts a secret key | Any `S…` seed in the input, including inside JSON or a SEP-7 link, stops processing. The key is never echoed. If it came from a command-line argument, the CLI also warns about shell history. |
 | shortens an address | Lookalike-address attacks rely on truncated addresses, so every address is printed in full. |
-| hides findings | All findings, most severe first, with the operation number (it reports a signer change buried at operation 49 of 50). |
+| hides findings | It prints every finding, most severe first, with the operation number. A signer change buried at operation 49 of 50 is reported at operation 49. |
 | trusts an unpinned snapshot | `--snapshot` requires `--pin <id>=<key>`. Any rejection (stale, bad signature, rollback, wrong network…) is shown along with how to fix it. |
 
 ## Lookalike addresses (`--known`)
 
-Address poisoning: someone sends you a tiny payment from an address whose
-first and last characters match one you use, hoping you copy it from your
-history later. Keep your own list and pass it:
+In address poisoning, someone sends you a tiny payment from an address whose
+first and last characters match one you use, hoping you'll copy it from your
+history later. Keep a list of the addresses you use and pass it in:
 
 ```text
 # ~/.stellar-known.txt — one address per line, label optional
@@ -68,34 +72,43 @@ export SOROSENTINEL_KNOWN=~/.stellar-known.txt   # or -k <file> per run
 
 Every address in the transaction (balance changes, signers, merge
 destinations, contracts, finding facts) is marked `known`, `unlisted`, or
-`LOOKALIKE`. An address counts as a lookalike when it differs from a book entry
-but shares at least 3 characters after the version letter at the start and 3
-at the end. The shared ends are bracketed so the differing middle stands out.
-A lookalike exits 1 like a finding (unless `--fail-on none`). The check runs
-locally, sends nothing, and says nothing about who controls an address. A
-book that contains a secret key is refused without echoing it. A bad line is
-reported with its line number. An empty book is shown as such, never as a pass.
+`LOOKALIKE`. An address is a lookalike when it differs from a book entry but
+shares at least 3 characters after the version letter at the start and 3 at
+the end. The shared ends are bracketed so the different middle stands out. A
+lookalike exits 1, like a finding, unless you pass `--fail-on none`.
+
+The check runs locally and sends nothing. It says nothing about who controls
+an address. A book containing a secret key is refused without echoing the
+key, a bad line is reported by line number, and an empty book is shown as
+empty, never as a pass.
 
 ## Account audit (`audit`)
 
 `sorosentinel audit <G…> --rpc <https url>` reads the account's ledger entry
 from Stellar RPC (`getLedgerEntries`) and reports how the account can be
-authorized today: thresholds (master/low/medium/high), signers with their
-weights and types, authorization flags, home domain (sanitized), sponsorship
-counts, and structured observations — master weight 0 with signers, a signer
-whose weight alone meets the high threshold, pre-authorized-transaction and
-hash(x) signers, signed-payload signers, and signers that are lookalikes of
-`--known` entries. It does not use Horizon.
+authorized today. It does not use Horizon. The report covers:
+
+- thresholds (master, low, medium, high);
+- signers, with their weights and types;
+- authorization flags;
+- the home domain (sanitized);
+- sponsorship counts;
+- observations about how the account is controlled:
+  - master weight 0 while other signers exist;
+  - a signer whose weight alone meets the high threshold;
+  - pre-authorized-transaction and hash(x) signers;
+  - signed-payload signers;
+  - signers that are lookalikes of `--known` entries.
 
 RPC cannot list trustlines without their keys, so the output says trustlines
 were **not enumerated** (`NC-TRUSTLINES`). Pass repeatable
 `--asset CODE:ISSUER` to read specific ones; each is reported as present with
 its balance and limit, or `not found on this account`.
 
-Exits 1 when an observation is marked as caution (unless `--fail-on none`),
-2 for a malformed address or asset, 4 when no ledger entry exists on that
-network (with a hint to try the other network) or the entry cannot be decoded,
-and 5 when `--rpc` is missing, unreachable, or serves a different network.
+Exit codes: 1 when an observation is marked as caution (unless `--fail-on
+none`); 2 for a malformed address or asset; 4 when the account has no ledger
+entry on that network (with a hint to try the other one) or the entry can't be
+decoded; 5 when `--rpc` is missing, unreachable, or serves a different network.
 `--json` prints a `sorosentinel.cli.audit/1` document. As with `check`, an
 `S…` seed in the address or an asset is refused and never echoed.
 
@@ -104,9 +117,9 @@ and 5 when `--rpc` is missing, unreachable, or serves a different network.
 `sorosentinel contract <C…> --rpc <https url> --scanner <path|docker:image>` reads
 the contract's instance entry and code from Stellar RPC (`getLedgerEntries`),
 verifies the code hash, and runs the pinned Scan binary on the WASM over stdin.
-The WASM is read, never executed. Output is Scan's static indicators plus what it
-did not check; informational indicators never raise a level alone, and nothing
-here is a verdict about the contract's intent.
+The WASM is read and never executed. The output is Scan's static indicators
+plus what Scan did not check. Informational indicators never raise a level on
+their own, and nothing here is a verdict about the contract's intent.
 
 A Stellar Asset Contract has no WASM to scan and is reported as such (exit 0).
 A code entry larger than Scan's 1 MiB module cap is refused before the scanner
@@ -117,25 +130,27 @@ runs (`unanalyzable`). With `--scanner docker:<image>` the scanner runs as
 docker images); a mismatch stops before anything is scanned. `--json` prints a
 `sorosentinel.cli.contract/1` document with the WASM SHA-256, size, ruleset
 version, indicators, not-checked codes and the WASM's claimed metadata
-(sanitized). Exits 3 when the scanner times out, 4 for a missing or oversized
-code entry, undecodable entries or scanner output that fails validation, and 5
-when RPC or the scanner is unreachable or misconfigured.
+(sanitized).
+
+Exit codes: 3 when the scanner times out; 4 for a missing or oversized code
+entry, an undecodable entry, or scanner output that fails validation; 5 when
+RPC or the scanner is unreachable or misconfigured.
 
 ## Account watch (`watch`)
 
 `sorosentinel watch <G…> --rpc <https url>` polls the account's ledger entry
-(every 60 s by default, 15 s minimum) and prints one JSON event line per change:
-a signer added, removed or reweighted, a threshold, an authorization flag, the
-home domain, and any `--asset CODE:ISSUER` trustline that appears, disappears
-or changes. The first run records a baseline and says so; it writes a local
-state file (`--state <path>`, default under `$XDG_CONFIG_HOME/sorosentinel/watch/`)
+(every 60 s by default, 15 s minimum) and prints one JSON event line per change.
+It watches for signers added, removed or reweighted; changes to thresholds,
+authorization flags or the home domain; and any `--asset CODE:ISSUER` trustline
+that appears, disappears or changes. The first run records a baseline and says
+so. It keeps a local state file (`--state <path>`, default under `$XDG_CONFIG_HOME/sorosentinel/watch/`)
 so a restart does not repeat alerts. A corrupt state file, or one for another
 address or network, is refused rather than reset (exit 5).
 
-`sorosentinel watch` keeps polling when the endpoint fails, emits
-`watch_degraded` after three failed polls and `watch_recovered` when it answers
-again, and emits `history_gap` when the ledger advances beyond RPC's retention
-window so changes in the gap are known to be missed. A missing account entry
+When the endpoint fails, `watch` keeps polling. It emits `watch_degraded`
+after three failed polls and `watch_recovered` when the endpoint answers again.
+If the ledger moves past RPC's retention window between polls, it emits
+`history_gap`, so you know changes in that gap were missed. A missing account entry
 (maybe merged) is reported and polling continues.
 
 `--webhook <https url>` POSTs each event (https only) with retries and backoff
@@ -204,8 +219,8 @@ Network precedence: `--network`, then the input's own passphrase, then
 
 ## Not done yet
 
-- The first npm release. The package builds and its install test passes; it
-  is published by a maintainer with `npm publish` (see above).
+- The first npm release. The package builds and its install test passes; a
+  maintainer publishes it with `npm publish` (see above).
 - Fetching the latest snapshot from a URL (only a local file is supported).
 - Prose for findings: findings show facts until Guard's wording templates are
   counsel-approved, as in the SDK's findings view.
