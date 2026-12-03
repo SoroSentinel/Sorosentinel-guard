@@ -1,0 +1,46 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+import { compileBlocklist, findBlockedTerms, parseBlocklistYaml } from "../../core/src/wording/blocklist.ts";
+import { EXAMPLE_TEXT, P } from "../src/strings.ts";
+
+/**
+ * AGENTS.md §3.1 and §5 for the playground: every string it adds goes through
+ * Intel's blocklist and never says "safe". The page source is scanned for the
+ * rules types cannot express: no HTML sinks, no dynamic code, no network calls.
+ */
+
+const BLOCKED = compileBlocklist(parseBlocklistYaml(readFileSync(new URL("../../../intel-schemas/blocklist.yaml", import.meta.url), "utf8")));
+
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(strings);
+  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(strings);
+  return [];
+}
+
+const ALL = [...strings(P), ...strings(EXAMPLE_TEXT)];
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+describe("playground text (AGENTS.md §3.1, §5)", () => {
+  it("has strings to check", () => expect(ALL.length).toBeGreaterThan(30));
+  it("uses no blocklisted term", () => expect(ALL.flatMap((s) => findBlockedTerms(BLOCKED, s))).toEqual([]));
+  it('never says "safe"', () => expect(ALL.filter((s) => /\bsafe(ly|ty)?\b/i.test(s))).toEqual([]));
+  it("uses no internal verdict level", () => expect(ALL.filter((s) => /\b(benign|suspicious|malicious)\b/i.test(s))).toEqual([]));
+});
+
+describe("page source rules", () => {
+  const sources = ["../src/page.ts", "../src/run.ts", "../src/examples.ts"].map(read).join("\n");
+  it("never writes HTML from data", () => expect(sources).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/));
+  it("has no dynamic code", () => expect(sources).not.toMatch(/\beval\(|new Function/));
+  it("makes no network calls of its own", () => expect(sources).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/));
+  it("the page forbids all connections in its CSP", () => expect(read("../static/index.html")).toContain("connect-src 'none'"));
+  it("the page has no visible text of its own", () => {
+    const html = read("../static/index.html");
+    const body = html.slice(html.indexOf("<body>"));
+    // Text between one tag's ">" and the next "<"; comments hold no "<" or ">" inside.
+    const text = [...body.matchAll(/>([^<>]*)</g)].map((m) => (m[1] ?? "").trim()).filter((t) => t !== "");
+    expect(text).toEqual(["SoroSentinel"]);
+  });
+});

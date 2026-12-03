@@ -1,0 +1,175 @@
+import { NETWORKS, T, type NetworkChoice } from "@sorosentinel/guard-extension";
+import { node, renderFailure, renderResult } from "@sorosentinel/guard-extension/render";
+
+import { EXAMPLES, exampleById, type ExampleGroup } from "./examples.ts";
+import { decodeShare, encodeShare, runPlayground } from "./run.ts";
+import { P } from "./strings.ts";
+
+/**
+ * Browser entry. Thin on purpose: it reads the form, calls `runPlayground`
+ * and hands the returned view to the extension's renderer, which writes every
+ * value with `textContent`. Nothing pasted is stored, sent or turned into markup.
+ */
+
+function byId<E extends HTMLElement>(id: string): E {
+  const el = document.getElementById(id);
+  if (el === null) throw new Error(`missing #${id}`);
+  return el as E;
+}
+
+const ui = {
+  heading: byId("heading"),
+  lede: byId("lede"),
+  privacy: byId("privacy"),
+  examplesHeading: byId("examples-heading"),
+  examples: byId("examples"),
+  inputLabel: byId<HTMLLabelElement>("input-label"),
+  input: byId<HTMLTextAreaElement>("input"),
+  networkLabel: byId<HTMLLabelElement>("network-label"),
+  network: byId<HTMLSelectElement>("network"),
+  bookSummary: byId("book-summary"),
+  bookHelp: byId("book-help"),
+  book: byId<HTMLTextAreaElement>("book"),
+  check: byId<HTMLButtonElement>("check"),
+  status: byId("status"),
+  result: byId("result"),
+  share: byId("share"),
+  terminalHeading: byId("terminal-heading"),
+  terminal: byId("terminal"),
+  terminalNote: byId("terminal-note"),
+  linkSource: byId<HTMLAnchorElement>("link-source"),
+  linkCli: byId<HTMLAnchorElement>("link-cli"),
+  linkIntel: byId<HTMLAnchorElement>("link-intel"),
+};
+
+function applyText(): void {
+  document.title = P.title;
+  ui.heading.textContent = P.heading;
+  ui.lede.textContent = P.lede;
+  ui.privacy.textContent = P.privacy;
+  ui.examplesHeading.textContent = P.examplesHeading;
+  ui.inputLabel.textContent = T.check.inputLabel;
+  ui.input.placeholder = T.check.inputPlaceholder;
+  ui.networkLabel.textContent = T.check.networkLabel;
+  ui.bookSummary.textContent = P.bookSummary;
+  ui.bookHelp.textContent = P.bookHelp;
+  ui.book.placeholder = P.bookPlaceholder;
+  ui.check.textContent = T.check.submit;
+  ui.terminalHeading.textContent = P.terminalHeading;
+  ui.terminalNote.textContent = P.terminalNote;
+  ui.linkSource.textContent = P.links.source;
+  ui.linkCli.textContent = P.links.cli;
+  ui.linkIntel.textContent = P.links.intel;
+  for (const cmd of P.terminalCommands) ui.terminal.append(node("code", cmd));
+  for (const choice of NETWORKS) {
+    const option = document.createElement("option");
+    option.value = choice;
+    option.textContent = T.check.networkOptions[choice];
+    ui.network.append(option);
+  }
+  showIdle();
+}
+
+function showIdle(): void {
+  ui.result.replaceChildren(node("p", P.emptyResult, "note"));
+  ui.result.dataset["status"] = "idle";
+}
+
+function buildExamples(): void {
+  const groups: ExampleGroup[] = ["everyday", "tricky", "input"];
+  for (const group of groups) {
+    const box = node("div", undefined, "example-group");
+    box.append(node("h3", P.groups[group]));
+    const list = node("div", undefined, "example-list");
+    for (const ex of EXAMPLES.filter((e) => e.group === group)) {
+      const button = node("button", undefined, "example");
+      button.type = "button";
+      button.dataset["example"] = ex.id;
+      button.append(node("strong", ex.label), node("span", ex.detail));
+      list.append(button);
+    }
+    box.append(list);
+    ui.examples.append(box);
+  }
+  ui.examples.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-example]");
+    const ex = target === null ? undefined : exampleById(target.dataset["example"] ?? "");
+    if (ex === undefined) return;
+    ui.input.value = ex.text();
+    ui.network.value = "input";
+    if (ex.book !== null) {
+      ui.book.value = ex.book;
+      (ui.book.closest("details") as HTMLDetailsElement | null)?.setAttribute("open", "");
+    } else if (ui.book.dataset["fromExample"] === "true") {
+      ui.book.value = "";
+    }
+    ui.book.dataset["fromExample"] = String(ex.book !== null);
+    void check();
+  });
+}
+
+let running = 0;
+
+async function check(): Promise<void> {
+  const ticket = ++running;
+  ui.check.disabled = true;
+  ui.status.textContent = P.working;
+  ui.share.hidden = true;
+  const network = ui.network.value as NetworkChoice;
+  try {
+    const outcome = await runPlayground({ text: ui.input.value, network, bookText: ui.book.value, now: new Date() });
+    if (ticket !== running) return;
+    if (outcome.kind === "failure") {
+      renderFailure(ui.result, outcome.view);
+      ui.result.dataset["status"] = "failure";
+      clearHash();
+    } else {
+      renderResult(ui.result, outcome.view);
+      // Offline, a result with findings is still `partial`; colour by what was found.
+      ui.result.dataset["status"] = outcome.view.findings.length > 0 || (outcome.view.book?.lookalikes ?? 0) > 0 ? "findings" : outcome.view.status;
+      const hash = encodeShare(ui.input.value, network);
+      if (hash !== null) {
+        history.replaceState(null, "", hash);
+        ui.share.textContent = P.shareNote;
+        ui.share.hidden = false;
+      } else {
+        clearHash();
+      }
+    }
+  } catch {
+    if (ticket !== running) return;
+    ui.result.replaceChildren(node("div", P.unexpected, "banner"));
+    ui.result.dataset["status"] = "failure";
+    clearHash();
+  } finally {
+    if (ticket === running) {
+      ui.check.disabled = false;
+      ui.status.textContent = "";
+      ui.result.focus({ preventScroll: true });
+      if (window.matchMedia("(max-width: 900px)").matches) ui.result.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+}
+
+function clearHash(): void {
+  if (location.hash !== "") history.replaceState(null, "", location.pathname + location.search);
+}
+
+function loadShared(): void {
+  const shared = decodeShare(location.hash);
+  if (shared === null) {
+    clearHash();
+    return;
+  }
+  ui.input.value = shared.text;
+  ui.network.value = shared.network;
+  void check();
+}
+
+applyText();
+buildExamples();
+ui.check.addEventListener("click", () => void check());
+ui.input.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void check();
+});
+loadShared();

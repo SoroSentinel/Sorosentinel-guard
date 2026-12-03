@@ -10,13 +10,16 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build": "node scripts/build.mjs",
+    "pack-smoke": "node scripts/pack-smoke.mjs"
   },
   "dependencies": {
     "@sorosentinel/guard-core": "workspace:*",
     "@stellar/stellar-sdk": "17.4.0"
   },
   "devDependencies": {
+    "rolldown": "1.2.13",
     "typescript": "7.0.2",
     "vitest": "5.0.4"
   }
