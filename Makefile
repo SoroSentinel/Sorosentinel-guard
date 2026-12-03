@@ -3,7 +3,7 @@
 
 PNPM ?= pnpm
 
-.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify
+.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify package package-check
 
 deps:
 	$(PNPM) install --frozen-lockfile
@@ -54,3 +54,11 @@ bench:
 	cd packages/core && node scripts/bench.ts --n $(N) $(if $(RPC),--rpc "$(RPC)",)
 
 verify: lint test test-contract fixtures-check
+
+# Builds the publishable `sorosentinel` npm package into packages/cli/dist.
+package:
+	cd packages/cli && node scripts/build.mjs
+
+# Packs and installs that package in an empty folder, then runs its binaries (needs network once).
+package-check: package
+	cd packages/cli && node scripts/pack-smoke.mjs
