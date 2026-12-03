@@ -1,0 +1,22 @@
+{
+  "name": "@sorosentinel/cli",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "sorosentinel": "./src/bin.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sorosentinel/guard-core": "workspace:*",
+    "@stellar/stellar-sdk": "17.4.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.0.4"
+  }
+}

@@ -1,0 +1,233 @@
+/**
+ * Every sentence the CLI can print, in one place, so `test/text.test.ts` can run
+ * all of it through Intel's blocklist (AGENTS.md §5) and refuse the word "safe"
+ * (§3.1).
+ *
+ * These strings describe the tool: its input, its configuration and which
+ * checks ran. None of them says anything about an account, asset, contract or
+ * domain. Statements about a transaction's counterparties stay structured
+ * facts until their wording templates are counsel-approved, exactly as in the
+ * SDK's findings view.
+ */
+
+import type { NotChecked, FindingCode, SnapshotStatus, AnalysisStatus, Severity } from "@sorosentinel/guard-core";
+
+export const STATUS_LABEL: Record<AnalysisStatus, string> = {
+  findings_present: "Findings present",
+  no_issues_found: "No issues found",
+  partial: "Partial",
+  unanalyzable: "Unanalyzable",
+};
+
+/** Second half of the status line: what the status means for this analysis, never for an entity. */
+export const STATUS_NOTE: Record<AnalysisStatus, string> = {
+  findings_present: "every check ran",
+  no_issues_found: "every check ran; this is not an assurance, see Not checked",
+  partial: "some checks did not run, see Not checked",
+  unanalyzable: "the input could not be analyzed",
+};
+
+export const SEVERITY_LABEL: Record<Severity, string> = {
+  critical: "CRITICAL",
+  high: "HIGH",
+  medium: "MEDIUM",
+  low: "LOW",
+  info: "INFO",
+};
+
+/** What each check looks for. Methodology, written as transaction effects. */
+export const FINDING_DESCRIPTION: Record<FindingCode, string> = {
+  "G-ACCOUNT-CONTROL": "Changes who can authorize an account: master weight, signing thresholds, or a removed signer.",
+  "G-SIGNER-ADDED": "Adds a signer to an account or changes its weight. hash(x) and pre-authorized signers rank highest.",
+  "G-NO-EXPIRY": "Has no upper time bound, or one more than 7 days after the check, so a signed copy stays usable.",
+  "G-NETWORK-UNKNOWN": "Is for a network SoroSentinel has no Intel data for.",
+  "G-MEMO-REQUIRED": "Sends to an account whose SEP-29 data entry asks for a memo, and the transaction has none.",
+  "G-DEST-FLAGGED": "Involves an account that appears in the verified Intel snapshot or API.",
+  "G-TRUST-FLAGGED": "Involves an asset that appears in the verified Intel snapshot or API.",
+  "G-CONTRACT-FLAGGED": "Invokes a contract that appears in the verified Intel snapshot or API.",
+};
+
+export const NOT_CHECKED_DESCRIPTION: Record<NotChecked, string> = {
+  "NC-DECODE": "The input could not be decoded, so nothing else was checked.",
+  "NC-EXECUTION-TIME": "Contract code or ledger state can change between this check and execution.",
+  "NC-COUNTERPARTY-SIGNALS": "Accounts, assets and contracts were not looked up in Intel data.",
+  "NC-OPERATION-EFFECTS": "Some operations have no derived effects yet; their balance changes are not shown.",
+  "NC-SIMULATION": "Soroban invocations were not simulated.",
+  "NC-NETWORK-COVERAGE": "The network has no Intel coverage.",
+  "NC-MEMO-REQUIRED": "Destinations were not checked for a SEP-29 memo requirement.",
+};
+
+/** How to clear a not-checked code, when a flag can. */
+export const NOT_CHECKED_HINT: Partial<Record<NotChecked, string>> = {
+  "NC-COUNTERPARTY-SIGNALS": "pass --snapshot <file> --pin <id>=<key>, or --intel <https url>",
+  "NC-SIMULATION": "pass --rpc <https url> to simulate",
+  "NC-MEMO-REQUIRED": "pass --rpc <https url> to read the destinations' data entries",
+};
+
+export const SNAPSHOT_LABEL: Record<SnapshotStatus, string> = {
+  verified: "verified",
+  not_provided: "not provided",
+  no_as_of: "not used (no reference time)",
+  not_applicable: "not applicable (no Intel coverage for this network)",
+  malformed: "rejected: not a SoroSentinel snapshot file",
+  unknown_key: "rejected: signed by a key that is not pinned",
+  revoked_key: "rejected: signed by a revoked key",
+  bad_signature: "rejected: signature does not verify",
+  network_mismatch: "rejected: snapshot is for another network",
+  stale: "rejected: older than the maximum age (protection data stale)",
+  from_future: "rejected: dated after the reference time",
+  rollback: "rejected: version is lower than --min-version",
+};
+
+export const SNAPSHOT_HINT: Partial<Record<SnapshotStatus, string>> = {
+  not_provided: "pass --snapshot <file> --pin <id>=<key> to check counterparties offline",
+  malformed: "download the snapshot again from its publisher",
+  unknown_key: "check that --pin uses the key id the snapshot names",
+  revoked_key: "download a snapshot signed with a current key",
+  bad_signature: "download the snapshot again; do not edit it",
+  network_mismatch: "use the snapshot for the transaction's network",
+  stale: "download a fresh snapshot, or raise --max-age",
+  from_future: "check --as-of and the system clock",
+  rollback: "a newer snapshot was seen before; download the latest one",
+};
+
+const COMMANDS_HELP = `Commands
+  check [input]   Check a transaction before you sign it (the default command)
+  codes           List every finding and not-checked code
+  help            Show this help
+  version         Print the version`;
+
+export const T = {
+  usage: `sorosentinel: see what a Stellar transaction does before you sign it
+
+Usage
+  sorosentinel check <xdr | web+stellar:tx?... | json>
+  sorosentinel check -f tx.txt
+  pbpaste | sorosentinel check
+
+${COMMANDS_HELP}
+
+Input
+  A base64 transaction envelope, a Soroban authorization entry, a SEP-7
+  "web+stellar:tx?xdr=..." request, or JSON with an "xdr" field. "-" or no
+  argument reads stdin. Whitespace and line breaks are ignored.
+
+Options
+  -n, --network <name>    public (default), testnet, futurenet, standalone,
+                          or a full network passphrase
+      --rpc <url>         Stellar RPC endpoint (https); enables simulation
+                          and SEP-29 memo checks. Env: SOROSENTINEL_RPC_URL
+      --intel <url>       Intel API endpoint (https), asked only about
+                          entity keys. Env: SOROSENTINEL_INTEL_URL
+      --snapshot <file>   Signed Intel snapshot, checked offline
+      --pin <id>=<key>    Snapshot public key (G... or 64 hex); repeatable
+      --min-version <n>   Refuse snapshots older than this version
+      --max-age <sec>     Snapshot maximum age (default 900)
+      --as-of <time>      Reference time, ISO 8601 (default: now)
+      --timeout <ms>      Per-request network timeout (default 10000)
+      --offline           Ignore RPC and Intel settings from the environment
+      --fail-on <level>   Exit 1 only for findings at or above: critical,
+                          high, medium, low, info (default), none
+      --json              Machine-readable output
+      --no-color          Plain text (NO_COLOR is honored too)
+  -f, --file <path>       Read the input from a file
+
+Exit codes
+  0 no issues found   1 findings   2 usage or input error
+  3 partial           4 unanalyzable   5 configuration error
+
+Nothing is sent anywhere unless you pass --rpc or --intel. SoroSentinel
+never needs your secret key.`,
+
+  welcome: `sorosentinel: see what a Stellar transaction does before you sign it
+
+Nothing to check yet. Try one of these:
+
+  sorosentinel check AAAAAgAAAA...            a base64 transaction envelope
+  sorosentinel check 'web+stellar:tx?xdr=...' a SEP-7 signing request
+  pbpaste | sorosentinel check                whatever is on your clipboard
+  sorosentinel check -f tx.txt --network testnet
+
+Run "sorosentinel help" for every option.`,
+
+  pastePrompt: "Paste the transaction, then press Ctrl-D (Ctrl-Z then Enter on Windows).",
+
+  // Input problems (exit 2). None of these echoes the input back.
+  emptyInput: "No input: the argument or stdin was empty.",
+  emptyStdin: "No input received on stdin.",
+  secretKey:
+    "Refused: the input contains a Stellar secret key (S...). It was not processed or stored. " +
+    "SoroSentinel only needs the unsigned transaction. Anyone who has seen that key can control the account: " +
+    "if it was shared anywhere, move the funds to a new account.",
+  secretKeyInArgs:
+    "It was passed as a command-line argument, so it may be in your shell history. Clear it (for example: history -c).",
+  account: "This is an account address, not a transaction. Pass the transaction envelope (base64 XDR) you were asked to sign.",
+  accountMuxed: "This is a muxed account address (M...), not a transaction. Pass the transaction envelope (base64 XDR) you were asked to sign.",
+  contract: "This is a contract address (C...), not a transaction. Pass the transaction envelope (base64 XDR) that invokes it.",
+  txHash: "This looks like a transaction hash. A hash cannot be decoded; pass the transaction envelope (base64 XDR) instead.",
+  sep7Unsupported: (op: string) => `SEP-7 "${op}" requests are not supported yet; only "web+stellar:tx?xdr=..." is.`,
+  sep7MissingXdr: 'This SEP-7 request has no "xdr" parameter.',
+  sep7Ambiguous: (param: string) =>
+    `This SEP-7 request repeats the "${param}" parameter. Wallets disagree on which copy wins, so it was not analyzed.`,
+  jsonInvalid: "The input starts with { but is not valid JSON.",
+  jsonNoXdr: 'The JSON has no string field named "xdr", "envelope_xdr", "envelopeXdr", "tx" or "transaction".',
+  notBase64Char: (position: number) =>
+    `Not base64: character ${position} (ignoring whitespace) is outside the base64 alphabet. ` +
+    "Check that the whole envelope was copied.",
+  notBase64Length: (length: number) =>
+    `Not base64: ${length} characters is not a multiple of 4, which usually means the envelope was cut off while copying.`,
+  tooLarge: (length: number, max: number) => `Input is ${length} characters; the limit is ${max}.`,
+  stdinTooLarge: (max: number) => `Input on stdin is larger than ${max} bytes.`,
+  otherXdr: (type: string, note: string) => `This is valid XDR, but a ${type}, not a transaction envelope. ${note}`,
+  otherXdrNote: {
+    TransactionResult: "A result describes a transaction that already ran; there is nothing left to sign.",
+    TransactionMeta: "Metadata describes a transaction that already ran; there is nothing left to sign.",
+    LedgerEntry: "A ledger entry is account or contract state, not something you sign.",
+    LedgerKey: "A ledger key names a piece of state, not something you sign.",
+  } as Record<string, string>,
+  notXdr: "The input is base64, but not a transaction envelope or authorization entry the decoder recognizes.",
+
+  // Usage problems (exit 2).
+  unknownCommand: (cmd: string, suggestion: string | null) =>
+    `Unknown command "${cmd}".` + (suggestion === null ? ' Run "sorosentinel help".' : ` Did you mean "${suggestion}"?`),
+  badOption: (detail: string) => `${detail}. Run "sorosentinel help".`,
+  tooManyInputs: "Pass one input at a time.",
+  inputAndFile: "Pass the input as an argument or with --file, not both.",
+  unknownNetwork: (name: string) =>
+    `Unknown network "${name}". Use public, testnet, futurenet, standalone, or a full passphrase.`,
+  networkConflict: (flag: string, input: string) =>
+    `--network is ${flag}, but the input itself names ${input}. Remove one so it is clear which network you will sign for.`,
+  badAsOf: "--as-of must be an ISO 8601 time, for example 2026-12-03T12:00:00Z.",
+  badInteger: (flag: string, min: number, max: number) => `${flag} must be a whole number from ${min} to ${max}.`,
+  badFailOn: "--fail-on must be one of critical, high, medium, low, info, none.",
+  pinWithoutSnapshot: "--pin only applies with --snapshot.",
+  snapshotWithoutPin:
+    "A snapshot is only trusted against a key you pinned. Add --pin <id>=<key> with the publisher's key.",
+  badPin: (value: string) => `--pin "${value}" must be <id>=<key>, the key being a G... public key or 64 hex characters.`,
+  duplicatePin: (id: string) => `--pin names key id "${id}" twice.`,
+  insecureUrl: (flag: string) => `${flag} must be an https URL (http is allowed only for localhost).`,
+  badUrl: (flag: string) => `${flag} is not a valid URL.`,
+
+  // Configuration problems (exit 5).
+  fileNotFound: (path: string) => `File not found: ${path}`,
+  fileIsDirectory: (path: string) => `${path} is a directory, not a file.`,
+  fileUnreadable: (path: string) => `Cannot read ${path} (permission denied or I/O error).`,
+  fileTooLarge: (path: string, max: number) => `${path} is larger than ${max} bytes.`,
+  rpcMismatch: (served: string, wanted: string) =>
+    `The RPC endpoint serves ${served}, but the transaction is checked for ${wanted}. ` +
+    "Simulating on the wrong network gives meaningless results; use an endpoint for the same network.",
+
+  // Lines inside a report.
+  rpcUnreachable: (reason: string) => `unreachable (${reason}); simulation and memo checks skipped`,
+  rpcUnexpected: "did not answer getNetwork as expected; simulation and memo checks skipped",
+  networkAssumed: "assumed; pass --network to be explicit",
+  unverified: "not verified",
+  callbackNote: "the signed transaction is sent to this URL, not to the network",
+  noUpperBound: "no upper bound",
+  none: "none",
+  rawUnits: "raw units",
+  allFindings: "most severe first, none omitted",
+  authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
+} as const;
+
+export const COMMANDS = ["check", "codes", "help", "version"] as const;

@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- `sorosentinel` CLI (`packages/cli`): `check` analyzes a base64 envelope, an authorization entry, a SEP-7 `tx` link or JSON, and prints effects, findings and not-checked codes, or `--json`. It refuses secret keys without echoing them, explains addresses, hashes and other XDR types pasted by mistake, checks that `--rpc` serves the transaction's network before sending anything, and has distinct exit codes for findings, partial, unanalyzable, input and configuration errors. `codes` lists every finding and not-checked code.
+
 - Code of conduct and changelog.
 - README and CONTRIBUTING: removed dead community links.
 

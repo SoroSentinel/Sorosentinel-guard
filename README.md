@@ -59,6 +59,7 @@ make verify
 | `make bench` | Measure `analyze` latency against the PRD §7 targets (local path only, no network) |
 | `make bench RPC=https://…` | Also measure the end-to-end path with RPC simulation; sends invocation envelopes to that endpoint |
 | `node packages/core/scripts/export-rpc-txs.ts --url …` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`) |
+| `pbpaste \| node packages/cli/src/bin.ts check` | Check a transaction from the terminal: XDR, a SEP-7 link or JSON. See [packages/cli](packages/cli/README.md) |
 
 ## Wallet integrator guide
 
@@ -241,6 +242,7 @@ You do not have to build the display yourself. `renderFindings(result, { doc, st
 | `packages/core/src/decode/` | Envelope, operation and authorization-entry decoder |
 | `packages/core/scripts/` | Fixture generator, replay harness, latency benchmark |
 | `packages/adapter-reference/` | Reference SEP-43 wallet wrapper: analyze, review, then sign |
+| `packages/cli/` | `sorosentinel check`: the same analysis from a terminal, for anyone holding a transaction |
 | `fixtures/tx/` | Generated benign and hostile transaction fixtures |
 | `fixtures/auth_entry/` | Generated benign and hostile authorization-entry fixtures |
 | `examples/analyze-transaction/` | Reference host for the four statuses |
