@@ -6,19 +6,38 @@ each account, which checks fired, and what was **not** checked. No wallet
 integration needed.
 
 ```bash
-pbpaste | node packages/cli/src/bin.ts check
-node packages/cli/src/bin.ts check -f tx.txt --network testnet
-node packages/cli/src/bin.ts check 'web+stellar:tx?xdr=…&network_passphrase=…'
-node packages/cli/src/bin.ts codes          # what every finding code means
-node packages/cli/src/bin.ts audit G… --rpc https://…   # how an account is controlled today
-node packages/cli/src/bin.ts contract C… --rpc https://… --scanner sorosentinel-scan
-node packages/cli/src/bin.ts contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
-node packages/cli/src/bin.ts watch G… --rpc https://… --webhook https://…/events
+npm install -g sorosentinel        # or run once: npx sorosentinel check …
+pbpaste | sorosentinel check
+sorosentinel check -f tx.txt --network testnet
+sorosentinel check 'web+stellar:tx?xdr=…&network_passphrase=…'
+sorosentinel codes          # what every finding code means
+sorosentinel audit G… --rpc https://…   # how an account is controlled today
+sorosentinel contract C… --rpc https://… --scanner sorosentinel-scan
+sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
+sorosentinel watch G… --rpc https://… --webhook https://…/events
 ```
 
-Node 22.18+ or 23.6+ runs the TypeScript directly. On 22.12–22.17, add
-`--experimental-strip-types`. There is no build step yet, so the package is
-not published to npm (see *Not done yet*).
+Needs Node 22.12 or later. The package also installs `sorosentinel-mcp`, the
+stdio MCP server, so an AI assistant can run the same checks
+(`npx -p sorosentinel sorosentinel-mcp`). Its only dependency is the pinned
+`@stellar/stellar-sdk`.
+
+From a clone, without installing: `node packages/cli/src/bin.ts …` (Node
+22.18+ or 23.6+ runs the TypeScript directly; on 22.12–22.17 add
+`--experimental-strip-types`).
+
+### Building the npm package
+
+```bash
+make package          # bundles into packages/cli/dist and checks the output
+make package-check    # packs it, installs the tarball in an empty folder, runs the binaries
+npm publish packages/cli/dist --access public
+```
+
+The build bundles the CLI, the MCP server and guard-core into plain ESM and
+refuses to finish if any `.ts` or workspace import is left, if a file uses
+`eval`, if a bin has no shebang, or if the CLI's `VERSION` differs from
+`package.json`.
 
 ## What it guarantees
 
@@ -185,8 +204,8 @@ Network precedence: `--network`, then the input's own passphrase, then
 
 ## Not done yet
 
-- A build step and npm publishing (`npx sorosentinel`). Node will not strip
-  types from files under `node_modules`, so publishing needs compiled JS.
+- The first npm release. The package builds and its install test passes; it
+  is published by a maintainer with `npm publish` (see above).
 - Fetching the latest snapshot from a URL (only a local file is supported).
 - Prose for findings: findings show facts until Guard's wording templates are
   counsel-approved, as in the SDK's findings view.

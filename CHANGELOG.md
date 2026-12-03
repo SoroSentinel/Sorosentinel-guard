@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- npm package `sorosentinel` (`make package`): bundles the CLI, the MCP server (`sorosentinel-mcp`) and guard-core into plain ESM with `rolldown`, depending only on the pinned `@stellar/stellar-sdk`, so `npx sorosentinel check` works once published. `make package-check` (also in CI) installs the packed tarball in an empty folder and runs both binaries.
+
 - CLI `allowances <G…> --rpc <https url>`: lists an account's SEP-41 allowances from Intel's `GET /v1/allowances/{account}` index, then re-checks each row live by simulating the token's `allowance(from, spender)`; the live reply wins. Expired rows are shown as expired, a non-answering token is `unanalyzable`, a failed simulation keeps the indexed value as `not_verified`, and an unreachable index falls back to RPC events for about 7 days with `NC-OLDER-HISTORY` and exit 3. `--build-revoke C…:G…` builds an unsigned `approve(from, spender, 0, current_ledger)` envelope; it is never signed or submitted. `--json` prints `sorosentinel.cli.allowances/1`.
 
 - CLI `watch <G…> --rpc <https url>`: polls an account's ledger entry (60 s default, 15 s minimum) and prints one JSON event line per signer, threshold, flag, home-domain or requested-trustline change, with a local baseline so restarts do not repeat alerts. Emits `watch_degraded`/`watch_recovered`, reports `history_gap` beyond RPC's retention window, keeps watching when the entry is gone, POSTs events to an https `--webhook` with retries without blocking polling, and runs `--exec` with the event on stdin and no arguments. Corrupt or mismatched state is refused (exit 5); SIGINT flushes and exits 0.
