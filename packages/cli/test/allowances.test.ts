@@ -145,7 +145,7 @@ interface EnvOptions {
 function env(o: EnvOptions): (url: string, body: string) => Promise<Response> {
   const callRpc = rpc(o.rpc);
   return (url, body) => {
-    if (url.startsWith(INTEL)) {
+    if (new URL(url).origin === INTEL) {
       if (o.intel === "down") return Promise.reject(new TypeError("fetch failed"));
       if (o.intel === "404") return Promise.resolve(new Response("{}", { status: 404 }));
       if (o.intel === undefined) throw new Error(`unexpected request to ${url}`);
