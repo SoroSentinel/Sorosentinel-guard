@@ -5,7 +5,10 @@
   "license": "Apache-2.0",
   "type": "module",
   "description": "Manifest V3 inspection companion for SoroSentinel Guard. Not published.",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./render": "./src/browser/render.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",

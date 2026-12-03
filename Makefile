@@ -3,7 +3,7 @@
 
 PNPM ?= pnpm
 
-.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify extension
+.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify extension playground
 
 deps:
 	$(PNPM) install --frozen-lockfile
@@ -59,3 +59,7 @@ verify: lint test test-contract fixtures-check extension
 # makes on its own output (no eval, no remote code, strict CSP).
 extension:
 	cd packages/extension && $(PNPM) run typecheck && $(PNPM) run build && $(PNPM) run test
+
+# Builds the web playground into packages/playground/dist (deployed to GitHub Pages).
+playground:
+	cd packages/playground && node scripts/build.mjs
