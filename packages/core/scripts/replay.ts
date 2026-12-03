@@ -1,6 +1,6 @@
 // Experiment E2: replay historical transactions through the decoder and the
 // offline analyzer.
-// Run: node packages/core/scripts/replay.ts <file.jsonl> [--max-unanalyzable-rate 0.02] [--network public]
+// Run: node packages/core/scripts/replay.ts <file.jsonl> [--max-unanalyzable-rate 0.02] [--network public] [--as-of <ISO time>]
 //
 // Input: JSON Lines. Each line is either the replay-set shape
 // {"hash":"","envelope_xdr":"","ledger":0} or the older
@@ -10,13 +10,16 @@
 // Output: aggregate statistics only. Raw XDR, hashes and addresses are never
 // printed. `findings` counts how often each finding fires on the input; without
 // a snapshot the snapshot-dependent codes cannot fire, and every result is at
-// best partial (not checked codes list the rest).
+// best partial (not checked codes list the rest). `statuses` and
+// `notCheckedTxCounts` count those per transaction, and `--as-of` supplies the
+// reference time so a run can be reproduced; these are firing rates on real
+// traffic, not false-positive rates: nothing is labelled.
 import { readFileSync } from "node:fs";
 
 import { Networks } from "@stellar/stellar-sdk/base";
 
 import { analyze, decodeEnvelope } from "../src/index.ts";
-import type { FindingCode, OperationType, UnanalyzableReason } from "../src/index.ts";
+import type { AnalysisStatus, FindingCode, OperationType, UnanalyzableReason } from "../src/index.ts";
 
 export type ReplayNetwork = "public" | "testnet" | "futurenet" | "standalone";
 
@@ -47,13 +50,21 @@ export interface ReplayStats {
   operations: Partial<Record<OperationType, number>>;
   /** How often each finding code fired. Offline: no snapshot, no ledger data. */
   findings: Partial<Record<FindingCode, number>>;
+  /** How often each analysis status occurred. */
+  statuses: Partial<Record<AnalysisStatus, number>>;
+  /** Transactions listing each not-checked code. */
+  notCheckedTxCounts: Record<string, number>;
+  /** Reference time passed to analyze(); null when --as-of was not given. */
+  asOf: string | null;
   /** Offline analyze() wall time per decoded transaction, nearest-rank. */
-  latencyMs: { p50: number | null; p95: number | null };
+  latencyMs: { p50: number | null; p95: number | null; p99: number | null; max: number | null };
   /** Ledger range of the input lines that carried a ledger; null when none did. */
   ledgerRange: [number, number] | null;
   sdkVersion: string;
   /** Decoded transactions containing at least one decode-only operation (effects partial). */
   txWithDecodeOnlyOps: number;
+  /** Decoded transactions on which at least one finding fired. */
+  txWithFindings: number;
   /** Requires effects and rules; reported once those exist. */
   benignWarningRate: "not_measured";
 }
@@ -61,6 +72,10 @@ export interface ReplayStats {
 export interface ReplayOptions {
   /** Passphrase source for lines that do not carry network_passphrase. */
   network?: ReplayNetwork;
+  /** Reference time for analyze(); never guessed inside the harness. */
+  asOf?: Date;
+  /** Clock for latency measurement; tests inject one, production uses performance.now. */
+  now?: () => number;
 }
 
 interface ParsedLine {
@@ -73,10 +88,12 @@ export function replay(lines: Iterable<string>, opts: ReplayOptions = {}): Repla
   const fallback = opts.network === undefined ? undefined : NETWORKS[opts.network];
   const s: ReplayStats = {
     total: 0, decoded: 0, unanalyzable: 0, unanalyzableRate: 0, unanalyzableByReason: {},
-    firstFailureLines: [], envelopes: {}, networks: {}, operations: {}, findings: {},
-    latencyMs: { p50: null, p95: null }, ledgerRange: null, sdkVersion: SDK_VERSION,
-    txWithDecodeOnlyOps: 0, benignWarningRate: "not_measured",
+    firstFailureLines: [], envelopes: {}, networks: {}, operations: {}, findings: {}, statuses: {},
+    notCheckedTxCounts: {}, asOf: opts.asOf?.toISOString() ?? null,
+    latencyMs: { p50: null, p95: null, p99: null, max: null }, ledgerRange: null, sdkVersion: SDK_VERSION,
+    txWithDecodeOnlyOps: 0, txWithFindings: 0, benignWarningRate: "not_measured",
   };
+  const now = opts.now ?? (() => performance.now());
   const latencies: number[] = [];
   let low = Number.POSITIVE_INFINITY;
   let high = Number.NEGATIVE_INFINITY;
@@ -105,10 +122,18 @@ export function replay(lines: Iterable<string>, opts: ReplayOptions = {}): Repla
       low = Math.min(low, input.ledger);
       high = Math.max(high, input.ledger);
     }
-    const t0 = performance.now();
-    const analyzed = analyze(input.xdr, { networkPassphrase: input.passphrase });
-    latencies.push(performance.now() - t0);
+    const t0 = now();
+    const analyzed = analyze(
+      input.xdr,
+      opts.asOf === undefined
+        ? { networkPassphrase: input.passphrase }
+        : { networkPassphrase: input.passphrase, asOf: opts.asOf },
+    );
+    latencies.push(now() - t0);
+    bump(s.statuses, analyzed.status);
+    if (analyzed.findings.length > 0) s.txWithFindings++;
     for (const finding of analyzed.findings) bump(s.findings, finding.code);
+    for (const code of new Set(analyzed.notChecked)) bump(s.notCheckedTxCounts, code);
   }
   s.unanalyzableRate = s.total === 0 ? 0 : s.unanalyzable / s.total;
   latency(latencies, s.latencyMs);
@@ -146,12 +171,17 @@ function parseLine(line: string, fallback: string | undefined): ParsedLine | nul
 }
 
 /** Nearest-rank percentile over the measured times; null when nothing was measured. */
-function latency(times: number[], out: { p50: number | null; p95: number | null }): void {
+function latency(
+  times: number[],
+  out: { p50: number | null; p95: number | null; p99: number | null; max: number | null },
+): void {
   if (times.length === 0) return;
   const sorted = [...times].sort((a, b) => a - b);
   const rank = (p: number) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] ?? null;
   out.p50 = rank(50);
   out.p95 = rank(95);
+  out.p99 = rank(99);
+  out.max = sorted[sorted.length - 1] ?? null;
 }
 
 function bump<K extends string>(m: Partial<Record<K, number>>, k: K): void {
@@ -159,20 +189,27 @@ function bump<K extends string>(m: Partial<Record<K, number>>, k: K): void {
 }
 
 const USAGE =
-  "usage: replay.ts <file.jsonl> [--max-unanalyzable-rate <0..1>] [--network public|testnet|futurenet|standalone]";
+  "usage: replay.ts <file.jsonl> [--max-unanalyzable-rate <0..1>] [--network public|testnet|futurenet|standalone] [--as-of <ISO time>]";
 
 function main(argv: readonly string[]): void {
   const file = argv[0];
   let limit: number | undefined;
   let network: ReplayNetwork | undefined;
-  for (let i = 1; i < argv.length; i += 2) {
+  let asOf: Date | undefined;
+  for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
     const value = argv[i + 1];
     if (flag === "--max-unanalyzable-rate" && value !== undefined) {
       limit = Number(value);
       if (!Number.isFinite(limit) || limit < 0 || limit > 1) limit = Number.NaN;
+      i++;
     } else if (flag === "--network" && value !== undefined && value in NETWORKS) {
       network = value as ReplayNetwork;
+      i++;
+    } else if (flag === "--as-of" && value !== undefined) {
+      asOf = new Date(value);
+      if (Number.isNaN(asOf.getTime())) limit = Number.NaN;
+      i++;
     } else {
       console.error(USAGE);
       process.exitCode = 2;
@@ -184,7 +221,10 @@ function main(argv: readonly string[]): void {
     process.exitCode = 2;
     return;
   }
-  const stats = replay(readFileSync(file, "utf8").split("\n"), network === undefined ? {} : { network });
+  const stats = replay(readFileSync(file, "utf8").split("\n"), {
+    ...(network === undefined ? {} : { network }),
+    ...(asOf === undefined ? {} : { asOf }),
+  });
   console.log(JSON.stringify(stats, null, 2));
   if (limit !== undefined && stats.unanalyzableRate > limit) {
     console.error(`unanalyzable rate ${stats.unanalyzableRate.toFixed(4)} exceeds ${limit}`);

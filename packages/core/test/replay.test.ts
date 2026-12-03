@@ -90,3 +90,41 @@ describe("replay harness (E2)", () => {
     expect(s.sdkVersion).toMatch(/^\d+\.\d+\.\d+/);
   });
 });
+
+describe("replay --as-of analysis", () => {
+  const AS_OF = new Date("2026-10-27T00:01:00Z");
+
+  it("counts statuses, finding codes and not-checked codes", () => {
+    const lines = [...fixtureLines("benign"), ...fixtureLines("hostile")];
+    const s = replay(lines, { asOf: AS_OF });
+    expect(Object.values(s.statuses).reduce((x, y) => x + y, 0)).toBe(s.decoded);
+    // Offline: no transaction can be no_issues_found, because counterparties were not checked.
+    expect(s.statuses.no_issues_found ?? 0).toBe(0);
+    expect(s.findings["G-SIGNER-ADDED"] ?? 0).toBeGreaterThan(0);
+    expect(s.notCheckedTxCounts["NC-COUNTERPARTY-SIGNALS"]).toBeGreaterThan(0);
+    expect(s.txWithFindings).toBeLessThanOrEqual(s.decoded);
+    expect(s.asOf).toBe("2026-10-27T00:01:00.000Z");
+  });
+
+  it("echoes no as-of when it was not given", () => {
+    expect(replay(fixtureLines("benign")).asOf).toBeNull();
+  });
+
+  it("reports latency percentiles from the injected clock", () => {
+    let t = 0;
+    const s = replay(fixtureLines("benign").slice(0, 4), { asOf: AS_OF, now: () => (t += 1) });
+    expect(s.latencyMs).toEqual({ p50: 1, p95: 1, p99: 1, max: 1 });
+  });
+
+  it("counts malformed lines as bad input, not as analyzed", () => {
+    const s = replay(["", "not json", ...fixtureLines("benign").slice(0, 1)], { asOf: AS_OF });
+    expect(s.decoded).toBe(1);
+    expect(s.unanalyzableByReason).toEqual({ bad_input_line: 1 });
+  });
+
+  it("prints no addresses or envelopes", () => {
+    const out = JSON.stringify(replay(fixtureLines("hostile"), { asOf: AS_OF }));
+    expect(out).not.toMatch(/\b[GCM][A-Z2-7]{55}\b/);
+    expect(out).not.toMatch(/AAAA[A-Za-z0-9+/]{40,}/);
+  });
+});

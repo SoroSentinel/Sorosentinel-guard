@@ -60,7 +60,7 @@ Phase 1 is complete in code.
 - Findings: `G-ACCOUNT-CONTROL`, `G-SIGNER-ADDED`, `G-NO-EXPIRY`, `G-NETWORK-UNKNOWN`, `G-MEMO-REQUIRED`, `G-DEST-FLAGGED`, `G-TRUST-FLAGGED`, `G-CONTRACT-FLAGGED`. They carry facts only, until their wording is approved by counsel.
 - Protocol 30: done, on `@stellar/stellar-sdk` 17.4.0.
 
-Experiment E2 ran over 12,000 mainnet and 12,000 testnet transactions. All of them decoded, and none came back `unanalyzable`. E2's benign-warning rate is still to come, because it needs the labelled corpus.
+Experiment E2 ran over 12,000 mainnet and 12,000 testnet transactions. All of them decoded, and none came back `unanalyzable`. The [measurements page](https://sorosentinel.github.io/Sorosentinel-intel/measurements.html) has a later run of the full analysis over 12,000 mainnet and 11,518 testnet transactions: how often each finding fires, and latency (p95 0.3 to 0.8 ms). `make replay FILE=… ANALYZE_AS_OF=…` reproduces it. E2's benign-warning rate is still to come, because it needs the labelled corpus.
 
 On top of the SDK, this repo now ships:
 
@@ -89,7 +89,8 @@ make verify
 | `make package` | Build the publishable `sorosentinel` npm package into `packages/cli/dist` |
 | `make package-check` | Pack that package, install it in an empty folder, and run its commands (needs the network once) |
 | `make gen` | Regenerate `fixtures/` (transactions and the replay sample; never edit fixtures by hand) |
-| `make replay FILE=txs.jsonl` | Decode and analyze a file of transactions and print aggregate stats: unanalyzable count and reasons, findings per code, p50/p95 `analyze` latency, ledger range and SDK version |
+| `make replay FILE=txs.jsonl` | Decode and analyze a file of transactions and print aggregate stats: unanalyzable count and reasons, findings per code, statuses, not-checked counts, p50/p95/p99 `analyze` latency, ledger range and SDK version |
+| `make replay FILE=txs.jsonl ANALYZE_AS_OF=<ISO time>` | Supply the analysis reference time (`replay.ts --as-of`) so a run is reproducible |
 | `make replay-smoke` | Run the committed 200-transaction offline sample (`fixtures/replay/smoke-200.jsonl`); fails above the PRD's 2% unanalyzable rate. Also a CI job |
 | `make bench` | Measure `analyze` latency against the PRD §7 targets, local path only |
 | `make bench RPC=https://…` | Also measure the full path with RPC simulation; this sends invocation envelopes to that endpoint |
