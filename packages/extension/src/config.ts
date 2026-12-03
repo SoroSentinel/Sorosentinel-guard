@@ -84,7 +84,7 @@ export type PinResult = { ok: true; pins: Record<string, Uint8Array> } | { ok: f
 export function parsePinsText(text: string): PinResult {
   const values = text
     .split(/\r?\n/)
-    .map((line) => line.replace(/#.*$/, "").trim())
+    .map((line) => (line.includes("#") ? line.slice(0, line.indexOf("#")) : line).trim())
     .filter((line) => line !== "");
   const parsed = parsePins(values);
   if (parsed.ok) return { ok: true, pins: parsed.pins };
