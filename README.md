@@ -21,8 +21,8 @@ It is part of **SoroSentinel**, security tooling for the Stellar ecosystem. Soro
 | Where | How |
 |---|---|
 | In a browser | **[Open the playground](https://sorosentinel.github.io/Sorosentinel-guard/)**. Paste a transaction, or pick an example: a signer change hidden after 49 payments, a lookalike address, a secret key pasted by mistake. Everything runs in your browser and nothing is uploaded. |
-| In a terminal | `npx sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)). The CLI also has `audit`, `contract`, `allowances`, `watch` and `link`. The package builds and passes its install test in CI; the first npm release is pending, so until then run it from a clone with `node packages/cli/src/bin.ts`. |
-| From an AI assistant | `npx -p sorosentinel sorosentinel-mcp` runs the same checks as MCP tools ([below](#use-it-from-an-ai-agent-mcp)). |
+| In a terminal | `npm install -g https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz`, then `sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)). It installs from the [GitHub release](https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest), not the npm registry. The CLI also has `audit`, `contract`, `allowances`, `watch` and `link`. |
+| From an AI assistant | `sorosentinel-mcp` (installed with the CLI) runs the same checks as MCP tools ([below](#use-it-from-an-ai-agent-mcp)). |
 | In a wallet | Call `analyze()` before the signing prompt ([integrator guide](#wallet-integrator-guide)), or link users to a check with a [Check in SoroSentinel](packages/playground/README.md#check-in-sorosentinel-links) link. |
 | As a browser extension | Load `packages/extension` unpacked ([extension docs](packages/extension/README.md)). |
 
@@ -117,7 +117,7 @@ make verify
 }
 ```
 
-After the npm release, the command can be `npx` with args `["-p", "sorosentinel", "sorosentinel-mcp"]`.
+With the CLI installed from the release, the command can be `sorosentinel-mcp` with no path, or `npx` with args `["-y", "--package=https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz", "sorosentinel-mcp"]`.
 
 Add `"--rpc", "https://…"` or `"--intel", "https://…"` to `args` only if the agent should simulate invocations or ask Intel's API; without them the server sends nothing anywhere. It refuses Stellar secret keys wherever they appear in the arguments and never echoes them. Its tool descriptions tell the agent not to sign when the status is `partial` or `unanalyzable`. A bad startup flag exits with code 5. Each request is one line, and so is each reply.
 

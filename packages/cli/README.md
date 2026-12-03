@@ -8,7 +8,9 @@ checked. You don't need a wallet integration. The same checks also run in the
 nothing to install.
 
 ```bash
-npm install -g sorosentinel        # or run once: npx sorosentinel check …
+npm install -g https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz
+# or run once without installing:
+# npx -y --package=https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz sorosentinel check -f tx.txt
 pbpaste | sorosentinel check
 sorosentinel check -f tx.txt --network testnet
 sorosentinel check 'web+stellar:tx?xdr=…&network_passphrase=…'
@@ -22,22 +24,24 @@ sorosentinel link -f tx.txt   # a web playground URL that repeats this check
 sorosentinel snapshot fetch --pin snapshot-2026=<G… or 64 hex>
 ```
 
-The npm package is built and tested in CI, but its first release is still
-pending. Until then, run it from a clone: `node packages/cli/src/bin.ts …`.
-Node 22.18+ and 23.6+ run the TypeScript directly; on 22.12 to 22.17, add
-`--experimental-strip-types`.
+The package is published as `sorosentinel.tgz` on this repo's
+[GitHub releases](https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest),
+not on the npm registry; npm installs it straight from the URL. Each release
+lists the file's SHA-256. From a clone you can also run
+`node packages/cli/src/bin.ts …` (Node 22.18+ and 23.6+ run the TypeScript
+directly; on 22.12 to 22.17, add `--experimental-strip-types`).
 
 The installed package needs Node 22.12 or later. It also installs
 `sorosentinel-mcp`, the stdio MCP server, so an AI assistant can run the same
-checks (`npx -p sorosentinel sorosentinel-mcp`). Its only dependency is the
+checks. Its only dependency is the
 pinned `@stellar/stellar-sdk`.
 
-### Building the npm package
+### Building and releasing the package
 
 ```bash
 make package          # bundles into packages/cli/dist and checks the output
 make package-check    # packs it, installs the tarball in an empty folder, runs the binaries
-npm publish packages/cli/dist --access public
+cd packages/cli/dist && npm pack     # → sorosentinel-<version>.tgz; upload it to a GitHub release as sorosentinel.tgz
 ```
 
 The build bundles the CLI, the MCP server and guard-core into plain ESM. It
@@ -261,7 +265,7 @@ Network precedence: `--network`, then the input's own passphrase, then
 
 ## Not done yet
 
-- The first npm release. The package builds and its install test passes; a
-  maintainer publishes it with `npm publish` (see above).
+- A release on the npm registry, so `npx sorosentinel` works by name. The
+  package installs from GitHub releases instead (see above).
 - Prose for findings: findings show facts until Guard's wording templates are
   counsel-approved, as in the SDK's findings view.
