@@ -125,9 +125,12 @@ describe("operation support", () => {
   };
   const types = Object.keys(all) as OperationType[];
 
-  it("derives effects for exactly the v1 operations", () => {
+  it("derives effects for exactly the covered operations", () => {
     expect(types.filter((t) => operationSupport(t) === "effects").sort()).toEqual(
-      ["accountMerge", "changeTrust", "createAccount", "invokeHostFunction", "pathPaymentStrictReceive", "pathPaymentStrictSend", "payment", "setOptions"],
+      [
+        "accountMerge", "changeTrust", "createAccount", "createClaimableBalance", "createPassiveSellOffer", "invokeHostFunction",
+        "manageBuyOffer", "manageSellOffer", "pathPaymentStrictReceive", "pathPaymentStrictSend", "payment", "setOptions",
+      ],
     );
   });
 
