@@ -4,56 +4,35 @@ import {
   DEFAULT_MAX_AGE_SECONDS,
   MAX_SNAPSHOT_BYTES,
   MAX_SIMULATION_TIMEOUT_MS,
-  analyze,
-  analyzeAsync,
-  analyzeAuthEntry,
-  decodeEnvelope,
   type AnalysisResult,
-  type AnalyzeContext,
   type AuthEntryAnalysisResult,
-  type FindingCode,
-  type NotChecked,
-  type Severity,
 } from "@sorosentinel/guard-core";
 
-import { addressesOf, checkBook, parseBook, type AddressBookReport, type BookEntry } from "./addressbook.ts";
-import { checkEndpoint, probeNetwork } from "./endpoint.ts";
-import { classify, identifyOtherXdr, type Classified } from "./input.ts";
+import { parseBook, type AddressBookReport } from "./addressbook.ts";
+import { checkEndpoint } from "./endpoint.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
-import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
+import { networkName, type NetworkSource } from "./network.ts";
 import { COLOR, PLAIN, renderAddressBook, renderAuthEntry, renderTransaction, type ReportContext } from "./render.ts";
 import { parsePins, readSnapshot } from "./snapshot.ts";
+import {
+  CliError,
+  EXIT,
+  VERSION,
+  checkDocument,
+  codesDocument,
+  jsonify,
+  runCheck,
+  type CheckBook,
+  type CheckSnapshot,
+  type CheckRun,
+  type FailOn,
+} from "./check.ts";
 import { COMMANDS, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
 
-export const VERSION = "0.1.0";
-
-/** Process exit codes. Documented in `sorosentinel help` and the README. */
-export const EXIT = {
-  noIssues: 0,
-  findings: 1,
-  usage: 2,
-  partial: 3,
-  unanalyzable: 4,
-  config: 5,
-} as const;
+export { EXIT, VERSION };
+export { exitFor } from "./check.ts";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-type FailOn = Severity | "none";
-
-/** A problem reported before or instead of an analysis. */
-class CliError {
-  readonly exitCode: number;
-  readonly code: string;
-  readonly message: string;
-  readonly note: string | null;
-  constructor(exitCode: number, code: string, message: string, note: string | null = null) {
-    this.exitCode = exitCode;
-    this.code = code;
-    this.message = message;
-    this.note = note;
-  }
-}
 
 const OPTIONS = {
   network: { type: "string", short: "n" },
@@ -86,7 +65,7 @@ export async function main(io: Io): Promise<number> {
   } catch (e) {
     if (!(e instanceof CliError)) throw e;
     if (wantsJson) {
-      io.out(JSON.stringify({ schema: "sorosentinel.cli.error/1", exitCode: e.exitCode, error: { code: e.code, message: e.message, note: e.note } }, null, 2) + "\n");
+      io.out(jsonify({ schema: "sorosentinel.cli.error/1", exitCode: e.exitCode, error: { code: e.code, message: e.message, note: e.note } }) + "\n");
     } else {
       io.err(`sorosentinel: ${e.message}\n${e.note === null ? "" : `${e.note}\n`}`);
     }
@@ -176,124 +155,65 @@ async function check(io: Io, values: Values, positionals: string[]): Promise<num
     return EXIT.usage;
   }
 
-  const input = classify(raw.text);
-  const classified = expectXdr(input, raw.fromArgs);
-
-  const network = resolveNetwork(settings.networkFlag, classified.networkPassphrase, io.env["SOROSENTINEL_NETWORK"]);
-  if (!network.ok) {
-    throw network.error === "unknown_name"
-      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
-      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
-  }
-
-  const ctx: AnalyzeContext = { networkPassphrase: network.passphrase, asOf: settings.asOf };
-  if (settings.snapshot !== null) {
-    const file = readSnapshot(io, settings.snapshot.path);
-    if (!file.ok) throw fileError(settings.snapshot.path, file.reason, MAX_SNAPSHOT_BYTES);
-    ctx.snapshot = {
-      data: file.data,
-      declaredLength: file.bytes,
-      pinnedKeys: settings.snapshot.pins,
-      maxAgeSeconds: settings.snapshot.maxAge,
-      ...(settings.snapshot.minVersion === undefined ? {} : { minVersion: settings.snapshot.minVersion }),
-    };
-  }
   const book = settings.known === null ? null : loadBook(io, settings.known);
-  if (settings.intel !== null) ctx.intel = { url: settings.intel.url, timeoutMs: settings.timeoutMs, fetch: io.fetch };
-
-  // Ask the RPC node which network it serves before sending it anything about the transaction.
-  let rpcNote: string | null = null;
-  if (settings.rpc !== null) {
-    const probe = await probeNetwork(settings.rpc.url, io.fetch, settings.timeoutMs);
-    if (probe.ok && probe.passphrase !== network.passphrase) {
-      throw new CliError(EXIT.config, "rpc_network_mismatch", T.rpcMismatch(networkName(probe.passphrase), networkName(network.passphrase)));
-    }
-    if (probe.ok) ctx.rpc = { url: settings.rpc.url, timeoutMs: settings.timeoutMs, fetch: io.fetch };
-    else rpcNote = probe.reason === "unexpected reply" ? T.rpcUnexpected : T.rpcUnreachable(probe.reason + (probe.httpStatus === undefined ? "" : ` ${probe.httpStatus}`));
-  }
-
-  const report: ReportContext = {
-    networkName: networkName(network.passphrase),
-    networkNote: networkNote(network.source, classified.source),
+  const run = await runCheck({
+    text: raw.text,
+    fromArgs: raw.fromArgs,
+    networkFlag: settings.networkFlag,
+    envNetwork: io.env["SOROSENTINEL_NETWORK"],
     asOf: settings.asOf,
-    rpc: settings.rpc === null ? null : { display: settings.rpc.display, note: rpcNote },
-    sep7: classified.sep7,
-    tx: null,
-  };
+    timeoutMs: settings.timeoutMs,
+    failOn: settings.failOn,
+    rpc: settings.rpc,
+    intel: settings.intel,
+    snapshot: loadSnapshot(io, settings),
+    book,
+    fetch: io.fetch,
+  });
 
   const style = settings.color ? COLOR : PLAIN;
-  const online = ctx.rpc !== undefined || ctx.intel !== undefined;
-  const txResult = online ? await analyzeAsync(classified.base64, ctx) : analyze(classified.base64, ctx);
-
-  if (txResult.status !== "unanalyzable" || txResult.unanalyzableReason !== "decode_failed") {
-    const decoded = decodeEnvelope(classified.base64, network.passphrase);
-    report.tx = decoded.ok ? decoded.tx : null;
-    const ab = book === null ? null : checkBook(addressesOf(txResult), book.entries);
-    const exitCode = withBook(exitFor(txResult.status, txResult.findings, settings.failOn), ab, settings.failOn);
-    emit(io, settings, exitCode, "transaction", classified, network.source, network.passphrase, txResult, ab, () =>
-      renderTransaction(txResult, report, style) + bookText(ab, book, style),
-    );
-    return exitCode;
-  }
-
-  // Not an envelope: maybe the authorization entry a dApp asks a wallet to sign.
-  const entry = analyzeAuthEntry(classified.base64, ctx);
-  if (entry.status !== "unanalyzable") {
-    const ab = book === null ? null : checkBook(addressesOf(entry), book.entries);
-    const exitCode = withBook(exitFor(entry.status, entry.findings, settings.failOn), ab, settings.failOn);
-    emit(io, settings, exitCode, "auth_entry", classified, network.source, network.passphrase, entry, ab, () =>
-      renderAuthEntry(entry, report, style) + bookText(ab, book, style),
-    );
-    return exitCode;
-  }
-
-  const other = identifyOtherXdr(classified.base64);
-  if (other !== null) {
-    throw new CliError(EXIT.usage, "other_xdr", T.otherXdr(other, T.otherXdrNote[other] ?? ""));
-  }
-  // Undecodable: still a result, so --json consumers get the standard shape and exit 4.
-  emit(io, settings, EXIT.unanalyzable, "transaction", classified, network.source, network.passphrase, txResult, null, () =>
-    renderTransaction(txResult, report, style) + `\n${T.notXdr}\n`,
-  );
-  return EXIT.unanalyzable;
+  const report: ReportContext = {
+    networkName: networkName(run.networkPassphrase),
+    networkNote: networkNote(run.networkSource, run.classified.source),
+    asOf: run.asOf,
+    rpc: run.rpc,
+    sep7: run.classified.sep7,
+    tx: run.tx,
+  };
+  emit(io, settings, run, humanReport(run, report, style, book ?? null));
+  return run.exitCode;
 }
 
-function emit(
-  io: Io,
-  settings: Settings,
-  exitCode: number,
-  kind: "transaction" | "auth_entry",
-  input: Extract<Classified, { kind: "xdr" }>,
-  networkSource: NetworkSource,
-  passphrase: string,
-  result: AnalysisResult | AuthEntryAnalysisResult,
-  addressBook: AddressBookReport | null,
-  human: () => string,
-): void {
+function humanReport(run: CheckRun, report: ReportContext, style: typeof COLOR, book: CheckBook | null): string {
+  if (run.kind === "transaction") {
+    const result = run.result as AnalysisResult;
+    const text = renderTransaction(result, report, style);
+    // An input that is neither an envelope nor an auth entry says so instead of a book line.
+    if (result.status === "unanalyzable" && result.txHash === null) return text + `\n${T.notXdr}\n`;
+    return text + bookText(run.addressBook, book, style);
+  }
+  return renderAuthEntry(run.result as AuthEntryAnalysisResult, report, style) + bookText(run.addressBook, book, style);
+}
+
+function emit(io: Io, settings: Settings, run: CheckRun, human: string): void {
   if (!settings.json) {
-    io.out(human());
+    io.out(human);
     return;
   }
-  const doc = {
-    schema: "sorosentinel.cli.check/1",
-    version: VERSION,
-    exitCode,
-    kind,
-    input: { source: input.source, sep7: input.sep7 },
-    network: { name: networkName(passphrase), passphrase, source: networkSource },
-    asOf: settings.asOf.toISOString(),
-    result,
-    addressBook,
-  };
-  io.out(JSON.stringify(doc, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v), 2) + "\n");
+  io.out(jsonify(checkDocument(run)) + "\n");
 }
 
-/** Findings at or above the threshold beat everything except an undecodable input. */
-export function exitFor(status: AnalysisResult["status"], findings: readonly { severity: Severity }[], failOn: FailOn): number {
-  if (status === "unanalyzable") return EXIT.unanalyzable;
-  if (failOn !== "none" && findings.some((f) => SEVERITY_RANK[f.severity] <= SEVERITY_RANK[failOn])) return EXIT.findings;
-  if (status === "partial") return EXIT.partial;
-  return EXIT.noIssues;
+function loadSnapshot(io: Io, settings: Settings): CheckSnapshot | null {
+  if (settings.snapshot === null) return null;
+  const file = readSnapshot(io, settings.snapshot.path);
+  if (!file.ok) throw fileError(settings.snapshot.path, file.reason, MAX_SNAPSHOT_BYTES);
+  return {
+    data: file.data,
+    bytes: file.bytes,
+    pins: settings.snapshot.pins,
+    minVersion: settings.snapshot.minVersion,
+    maxAge: settings.snapshot.maxAge,
+  };
 }
 
 function networkNote(source: NetworkSource, inputSource: string): string | null {
@@ -306,41 +226,6 @@ function networkNote(source: NetworkSource, inputSource: string): string | null 
       return "from SOROSENTINEL_NETWORK";
     case "default":
       return T.networkAssumed;
-  }
-}
-
-/** Turns every non-XDR classification into the matching input error. */
-function expectXdr(input: Classified, fromArgs: boolean): Extract<Classified, { kind: "xdr" }> {
-  const fail = (code: string, message: string, note: string | null = null) => new CliError(EXIT.usage, code, message, note);
-  switch (input.kind) {
-    case "xdr":
-      return input;
-    case "empty":
-      throw fail("empty_input", fromArgs ? T.emptyInput : T.emptyStdin);
-    case "secret_key":
-      throw fail("secret_key", T.secretKey, fromArgs ? T.secretKeyInArgs : null);
-    case "account":
-      throw fail("account_address", input.muxed ? T.accountMuxed : T.account);
-    case "contract":
-      throw fail("contract_address", T.contract);
-    case "tx_hash":
-      throw fail("transaction_hash", T.txHash);
-    case "sep7_unsupported":
-      throw fail("sep7_unsupported", T.sep7Unsupported(input.operation));
-    case "sep7_missing_xdr":
-      throw fail("sep7_missing_xdr", T.sep7MissingXdr);
-    case "sep7_ambiguous":
-      throw fail("sep7_ambiguous", T.sep7Ambiguous(input.param));
-    case "json_invalid":
-      throw fail("json_invalid", T.jsonInvalid);
-    case "json_no_xdr":
-      throw fail("json_no_xdr", T.jsonNoXdr);
-    case "not_base64":
-      throw input.reason === "character"
-        ? fail("not_base64", T.notBase64Char(input.position))
-        : fail("not_base64", T.notBase64Length(input.length));
-    case "too_large":
-      throw fail("too_large", T.tooLarge(input.length, input.max));
   }
 }
 
@@ -451,10 +336,10 @@ function readSettings(io: Io, values: Values): Settings {
 // ---------------------------------------------------------------- codes
 
 function codes(io: Io, json: boolean): number {
-  const findings = Object.entries(FINDING_DESCRIPTION) as [FindingCode, string][];
-  const notChecked = Object.entries(NOT_CHECKED_DESCRIPTION) as [NotChecked, string][];
+  const findings = Object.entries(FINDING_DESCRIPTION) as [string, string][];
+  const notChecked = Object.entries(NOT_CHECKED_DESCRIPTION) as [string, string][];
   if (json) {
-    io.out(JSON.stringify({ schema: "sorosentinel.cli.codes/1", findings: Object.fromEntries(findings), notChecked: Object.fromEntries(notChecked), exitCodes: EXIT }, null, 2) + "\n");
+    io.out(jsonify(codesDocument()) + "\n");
     return EXIT.noIssues;
   }
   const width = 26;
@@ -468,12 +353,7 @@ function codes(io: Io, json: boolean): number {
 
 // ---------------------------------------------------------------- address book
 
-interface LoadedBook {
-  entries: BookEntry[];
-  duplicates: number;
-}
-
-function loadBook(io: Io, path: string): LoadedBook {
+function loadBook(io: Io, path: string): CheckBook {
   const r = io.readFile(path, MAX_INPUT_BYTES);
   if (!r.ok) throw fileError(path, r.reason, MAX_INPUT_BYTES);
   const parsed = parseBook(r.text);
@@ -489,12 +369,6 @@ function loadBook(io: Io, path: string): LoadedBook {
   }
 }
 
-/** A lookalike counts like a finding: it fails unless --fail-on none, and never rescues an unanalyzable input. */
-function withBook(code: number, ab: AddressBookReport | null, failOn: FailOn): number {
-  if (code === EXIT.unanalyzable || ab === null || ab.lookalikes === 0 || failOn === "none") return code;
-  return EXIT.findings;
-}
-
-function bookText(ab: AddressBookReport | null, book: LoadedBook | null, style: typeof COLOR): string {
+function bookText(ab: AddressBookReport | null, book: CheckBook | null, style: typeof COLOR): string {
   return book === null || ab === null ? renderAddressBook(null, 0, style) : renderAddressBook(ab, book.duplicates, style);
 }

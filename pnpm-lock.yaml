@@ -56,6 +56,22 @@ importers:
         specifier: 5.0.4
         version: 5.0.4(vite@8.3.4)
 
+  packages/mcp:
+    dependencies:
+      '@sorosentinel/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@sorosentinel/guard-core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.0.4
+        version: 5.0.4(vite@8.3.4)
+
 packages:
 
   '@exodus/bytes@1.16.0':
