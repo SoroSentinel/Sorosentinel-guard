@@ -1,0 +1,56 @@
+# Optional real-browser check: serves dist/, clicks every example in light and
+# dark mode and on a phone viewport, and asserts no console errors and no
+# request beyond the page's own files. Needs Python Playwright:
+#   pip install playwright && playwright install chromium
+#   python3 packages/playground/scripts/browser-check.py packages/playground/dist <screenshot dir>
+import sys, http.server, threading, functools, re
+from playwright.sync_api import sync_playwright
+dist, out = sys.argv[1], sys.argv[2]
+H = functools.partial(http.server.SimpleHTTPRequestHandler, directory=dist)
+H.log_message = lambda *a: None
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{port}/"
+fails = []
+def ok(c, m):
+    print(("ok   " if c else "FAIL ") + m)
+    if not c: fails.append(m)
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    for scheme in ["light", "dark"]:
+        pg = b.new_page(viewport={"width": 1280, "height": 900}, color_scheme=scheme)
+        errors, requests = [], []
+        pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("request", lambda r: requests.append(r.url))
+        pg.goto(url); pg.wait_for_selector("button[data-example]")
+        ok(pg.locator("#heading").inner_text().startswith("Check a Stellar"), f"[{scheme}] heading rendered")
+        n = pg.locator("button[data-example]").count(); ok(n == 11, f"[{scheme}] {n} example buttons")
+        if scheme == "light": pg.screenshot(path=f"{out}/01-idle.png", full_page=True)
+        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None)]:
+            pg.click(f"button[data-example={ex}]")
+            pg.wait_for_function("document.querySelector('#result').dataset.status !== 'idle' && !document.querySelector('#check').disabled")
+            st = pg.locator("#result").get_attribute("data-status"); txt = pg.locator("#result").inner_text()
+            ok(len(txt) > 40, f"[{scheme}] {ex}: status={st}, {len(txt)} chars")
+            if expect: ok(expect in txt, f"[{scheme}] {ex}: shows {expect}")
+            if ex == "secret":
+                seed = pg.locator("#input").input_value()
+                ok(seed not in pg.content().replace(f'>{seed}<','') and pg.evaluate("location.hash") == "", f"[{scheme}] secret not echoed in result, not in URL")
+            if ex == "buried": ok(pg.evaluate("location.hash").startswith("#tx="), f"[{scheme}] share hash set")
+            if scheme == "light" and ex in ("buried","lookalike","secret"): pg.screenshot(path=f"{out}/02-{ex}.png", full_page=True)
+            if scheme == "dark" and ex == "buried": pg.screenshot(path=f"{out}/03-dark-buried.png", full_page=True)
+        # share link reload
+        pg.click("button[data-example=buried]"); pg.wait_for_function("location.hash.startsWith('#tx=')")
+        h = pg.evaluate("location.hash"); pg2 = b.new_page(); pg2.goto(url + h)
+        pg2.wait_for_function("document.querySelector('#result').dataset.status === 'findings'")
+        ok("G-SIGNER-ADDED" in pg2.locator("#result").inner_text(), f"[{scheme}] share link reproduces the check")
+        pg2.close()
+        ok(not errors, f"[{scheme}] no console errors {errors[:2]}")
+        ok(all(r.startswith(url) for r in requests), f"[{scheme}] only same-origin requests ({len(requests)})")
+        pg.close()
+    m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True)
+    m.goto(url); m.click("button[data-example=buried]"); m.wait_for_function("document.querySelector('#result').dataset.status === 'findings'")
+    ow = m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"); ok(ow, "mobile: no horizontal overflow")
+    m.screenshot(path=f"{out}/04-mobile.png", full_page=True)
+    b.close()
+print("FAILURES:", len(fails))

@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/SoroSentinel/Sorosentinel-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/SoroSentinel/Sorosentinel-guard/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/SoroSentinel/Sorosentinel-guard/badge)](https://scorecard.dev/viewer/?uri=github.com/SoroSentinel/Sorosentinel-guard)
+[![Try it](https://img.shields.io/badge/try_it-in_your_browser-0f5c63.svg)](https://sorosentinel.github.io/Sorosentinel-guard/)
 [![Docs](https://img.shields.io/badge/docs-GitHub_Pages-blue.svg)](https://sorosentinel.github.io/Sorosentinel-intel/)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript)
 ![Stellar](https://img.shields.io/badge/Stellar-Soroban-black)
@@ -12,6 +13,12 @@
 Guard is a TypeScript SDK that a wallet calls just before a user signs. It decodes the exact transaction bytes being signed, works out what each operation does to each account (balances, signers, trustlines, contract authorizations), checks counterparties against SoroSentinel's signed snapshot, or Intel's API when no snapshot settled them, and returns findings ordered by severity. It never sees private keys and never reports a transaction as "safe": the best result is "no issues found" plus a list of what was not checked.
 
 Part of **SoroSentinel**, security tooling for the Stellar ecosystem. It advises; it never controls the network and never touches private keys.
+
+## Try it now
+
+| Without installing | From a terminal | For an AI assistant |
+|---|---|---|
+| **[Open the playground](https://sorosentinel.github.io/Sorosentinel-guard/)**: paste a transaction or pick an example (a signer change hidden after 49 payments, a lookalike address, a secret key pasted by mistake). It runs entirely in your browser and uploads nothing. | `npx sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)): also `audit`, `contract`, `allowances`, `watch`. | `npx -p sorosentinel sorosentinel-mcp`: the same checks as MCP tools. |
 
 ## Watch it work
 

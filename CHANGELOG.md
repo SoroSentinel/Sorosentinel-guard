@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Web playground (`packages/playground`, `make playground`), deployed to GitHub Pages: paste a transaction, SEP-7 link or JSON and see effects, findings and not-checked codes, with eleven examples taken from the test fixtures. It reuses the extension's `inspect()` and renderer (now shared in `packages/extension/src/browser/render.ts`), runs entirely in the browser with `connect-src 'none'`, refuses secret keys without echoing them, and puts only envelopes into share links (in the URL fragment).
+
 - Browser extension (`packages/extension`): a Manifest V3 inspection companion that never intercepts. Paste a base64 envelope, a `web+stellar:tx` link or JSON with an `xdr` field (or right-click one) and it runs the CLI's shared analysis path, so findings, effects, statuses and not-checked codes are Guard's own. A page detector lists `web+stellar:` links and offers "Check before opening" without fetching them; an address book in `chrome.storage.local` marks known, unlisted and LOOKALIKE addresses; an optional signed-snapshot download (per-host permission, verified with pinned keys) shows a "Protection data stale" banner instead of ever implying safety. No default host permissions, no telemetry, no remote code, and `S…` seeds are refused without echoing. `make extension` (wired into `make verify`) typechecks, bundles and tests it.
 
   Approved: Manifest V3 inspection companion (written approval for BUILD_PLAN #10, 2026-12-03)

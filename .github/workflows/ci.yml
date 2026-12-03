@@ -20,3 +20,4 @@ jobs:
       - run: corepack enable pnpm
       - run: make deps
       - run: make verify
+      - run: make playground
