@@ -3,6 +3,7 @@ import { node, renderFailure, renderResult } from "@sorosentinel/guard-extension
 
 import { EXAMPLES, exampleById, type ExampleGroup } from "./examples.ts";
 import { decodeShare, encodeShare, runPlayground } from "./run.ts";
+import { PLAYGROUND_SNAPSHOT, isConfigured } from "./snapshot-config.ts";
 import { P } from "./strings.ts";
 
 /**
@@ -27,6 +28,9 @@ const ui = {
   input: byId<HTMLTextAreaElement>("input"),
   networkLabel: byId<HTMLLabelElement>("network-label"),
   network: byId<HTMLSelectElement>("network"),
+  snapshot: byId<HTMLInputElement>("snapshot"),
+  snapshotLabel: byId("snapshot-label"),
+  snapshotHelp: byId("snapshot-help"),
   bookSummary: byId("book-summary"),
   bookHelp: byId("book-help"),
   book: byId<HTMLTextAreaElement>("book"),
@@ -51,6 +55,10 @@ function applyText(): void {
   ui.inputLabel.textContent = T.check.inputLabel;
   ui.input.placeholder = T.check.inputPlaceholder;
   ui.networkLabel.textContent = T.check.networkLabel;
+  ui.snapshotLabel.textContent = P.snapshotToggle;
+  const snapshotReady = isConfigured(PLAYGROUND_SNAPSHOT);
+  ui.snapshot.disabled = !snapshotReady;
+  ui.snapshotHelp.textContent = snapshotReady ? P.snapshotToggleHelp : P.snapshotUnavailable;
   ui.bookSummary.textContent = P.bookSummary;
   ui.bookHelp.textContent = P.bookHelp;
   ui.book.placeholder = P.bookPlaceholder;
@@ -117,7 +125,13 @@ async function check(): Promise<void> {
   ui.share.hidden = true;
   const network = ui.network.value as NetworkChoice;
   try {
-    const outcome = await runPlayground({ text: ui.input.value, network, bookText: ui.book.value, now: new Date() });
+    const outcome = await runPlayground({
+      text: ui.input.value,
+      network,
+      bookText: ui.book.value,
+      now: new Date(),
+      useSnapshot: ui.snapshot.checked,
+    });
     if (ticket !== running) return;
     if (outcome.kind === "failure") {
       renderFailure(ui.result, outcome.view);

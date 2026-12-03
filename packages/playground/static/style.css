@@ -150,6 +150,17 @@ a:focus-visible {
   flex: 1 1 220px;
 }
 
+label.snapshot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 2px;
+}
+
+label.snapshot input {
+  margin: 0;
+}
+
 button.primary {
   min-height: 40px;
   padding: 0 22px;
