@@ -20,6 +20,14 @@ export interface FakeOptions {
   fetch?: (url: string, body: string) => Promise<Response>;
   /** Fake scanner; without it, `contract` reports that this build cannot spawn. */
   run?: (req: RunRequest) => Promise<RunOutcome>;
+  /** Fake state writer; without it, `watch` reports that this build cannot write. */
+  writeFile?: (path: string, text: string) => boolean;
+  /** Registers the stop handler so a test can end a watch loop. */
+  onStop?: (handler: () => void) => void;
+  /** Watch's poll sleep; immediate by default so tests do not wait. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Sees every write as it happens, including output after `main` returns. */
+  outSink?: (text: string) => void;
 }
 
 export const AS_OF = "2026-10-27T00:01:00Z";
@@ -61,8 +69,12 @@ export async function run(argv: string[], o: FakeOptions = {}): Promise<Run> {
       return f.byteLength > max ? { ok: false, reason: "too_large" } : { ok: true, bytes: f };
     },
     ...(o.run === undefined ? {} : { run: o.run }),
+    ...(o.writeFile === undefined ? {} : { writeFile: o.writeFile }),
+    ...(o.onStop === undefined ? {} : { onStop: o.onStop }),
+    sleep: o.sleep ?? (() => Promise.resolve()),
     out: (t) => {
       out += t;
+      o.outSink?.(t);
     },
     err: (t) => {
       err += t;

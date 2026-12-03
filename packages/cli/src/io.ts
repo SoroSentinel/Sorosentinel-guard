@@ -32,6 +32,12 @@ export interface Io {
   readFileBytes?(path: string, maxBytes: number): BytesResult;
   /** Runs a process with no shell; absent in fakes that must not spawn anything. */
   run?(req: RunRequest): Promise<RunOutcome>;
+  /** Writes a state file, creating its directory; false when it could not be written. */
+  writeFile?(path: string, text: string): boolean;
+  /** Registers a handler for SIGINT/SIGTERM so `watch` can flush and exit 0. */
+  onStop?(handler: () => void): void;
+  /** Real time by default; fakes resolve immediately so watch tests stay fast. */
+  sleep?(ms: number): Promise<void>;
   out(text: string): void;
   err(text: string): void;
   /** Only `main` reads the clock, to default `--as-of`; Guard itself never does. */

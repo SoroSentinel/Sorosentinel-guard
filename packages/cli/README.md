@@ -13,6 +13,7 @@ node packages/cli/src/bin.ts codes          # what every finding code means
 node packages/cli/src/bin.ts audit G… --rpc https://…   # how an account is controlled today
 node packages/cli/src/bin.ts contract C… --rpc https://… --scanner sorosentinel-scan
 node packages/cli/src/bin.ts contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
+node packages/cli/src/bin.ts watch G… --rpc https://… --webhook https://…/events
 ```
 
 Node 22.18+ or 23.6+ runs the TypeScript directly. On 22.12–22.17, add
@@ -100,6 +101,31 @@ version, indicators, not-checked codes and the WASM's claimed metadata
 (sanitized). Exits 3 when the scanner times out, 4 for a missing or oversized
 code entry, undecodable entries or scanner output that fails validation, and 5
 when RPC or the scanner is unreachable or misconfigured.
+
+## Account watch (`watch`)
+
+`sorosentinel watch <G…> --rpc <https url>` polls the account's ledger entry
+(every 60 s by default, 15 s minimum) and prints one JSON event line per change:
+a signer added, removed or reweighted, a threshold, an authorization flag, the
+home domain, and any `--asset CODE:ISSUER` trustline that appears, disappears
+or changes. The first run records a baseline and says so; it writes a local
+state file (`--state <path>`, default under `$XDG_CONFIG_HOME/sorosentinel/watch/`)
+so a restart does not repeat alerts. A corrupt state file, or one for another
+address or network, is refused rather than reset (exit 5).
+
+`sorosentinel watch` keeps polling when the endpoint fails, emits
+`watch_degraded` after three failed polls and `watch_recovered` when it answers
+again, and emits `history_gap` when the ledger advances beyond RPC's retention
+window so changes in the gap are known to be missed. A missing account entry
+(maybe merged) is reported and polling continues.
+
+`--webhook <https url>` POSTs each event (https only) with retries and backoff
+and never blocks polling; a delivery failure is reported as `webhook_failed`.
+`--exec <path>` runs one program per event with the event on stdin and no
+arguments (no shell). An `S…` seed is refused everywhere and never echoed.
+
+Events use `sorosentinel.cli.watch-event/1`; the state file uses
+`sorosentinel.cli.watch-state/1`. SIGINT flushes state and exits 0.
 
 ## Exit codes
 

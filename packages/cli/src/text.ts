@@ -97,6 +97,7 @@ const COMMANDS_HELP = `Commands
   check [input]   Check a transaction before you sign it (the default command)
   audit <G...>    Report how an account can be authorized today
   contract <C...> Scan a deployed contract's WASM with the pinned scanner
+  watch <G...>    Emit a JSON event whenever an account changes
   codes           List every finding and not-checked code
   help            Show this help
   version         Print the version`;
@@ -134,6 +135,10 @@ Options
       --scanner <path>    "contract": the pinned scan binary, or
                           docker:<image> to run it in a sandbox container
       --scanner-sha256    "contract": expected sha256 of the local scan binary
+      --every <dur>       "watch": poll interval (60s default, 15s minimum)
+      --state <file>      "watch": where the baseline is kept
+      --webhook <url>     "watch": POST each event to an https URL
+      --exec <path>       "watch": run this program per event, event on stdin
       --as-of <time>      Reference time, ISO 8601 (default: now)
       --timeout <ms>      Per-request network timeout (default 10000)
       --offline           Ignore RPC and Intel settings from the environment
@@ -254,7 +259,7 @@ Run "sorosentinel help" for every option.`,
   authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
 } as const;
 
-export const COMMANDS = ["check", "audit", "contract", "codes", "help", "version"] as const;
+export const COMMANDS = ["check", "audit", "contract", "watch", "codes", "help", "version"] as const;
 
 /** `sorosentinel audit` output. Facts read from one ledger entry, never a judgment. */
 export const AUDIT = {
@@ -359,4 +364,25 @@ export const CONTRACT = {
   scannerOutputUnreadable: "The scanner's output was not the documented ScanReport JSON; nothing was assumed.",
   scannerOutputMismatch: "The scanner's output names a different WASM hash than the ledger entry; nothing was assumed.",
   scannerOutputTooLarge: "The scanner's output was too large to read; nothing was assumed.",
+} as const;
+
+export const WATCH = {
+  watchNeedsAddress: "Usage: sorosentinel watch <G...> --rpc <https url> [--every 60s] [--state <file>] [--webhook https://...] [--exec <path>]",
+  needsRpc: "--rpc is required: watch polls the account's ledger entry. No ledger data is fetched without it.",
+  badEvery: (min: number) => `--every must be a duration like 60s or 2m, and at least ${min}s.`,
+  badWebhook: "--webhook must be an https URL; events describe an account and are never sent over plain http.",
+  badExec: "--exec must be one program path; it is run without a shell and receives the event on stdin.",
+  statePath: "Neither XDG_CONFIG_HOME nor HOME is set; pass --state <file>.",
+  stateCorrupt: (p: string) => `The state file ${p} is not this CLI's watch state; refusing to replace it (delete it to start over).`,
+  stateMismatch: (p: string) => `The state file ${p} keeps a different address or network; use --state to choose a separate file.`,
+  stateUnreadable: (p: string) => `The state file ${p} could not be read.`,
+  rpcMismatch: (got: string, want: string) => `The RPC endpoint serves ${got}, not ${want}; nothing was fetched from it.`,  stateWriteFailed: (p: string) => `Could not write the state file ${p}; stopping so changes are not silently missed.`,
+  needsWriter: "This build cannot write a state file.",
+  baseline: "baseline recorded, watching",
+  degraded: (failures: number) => `No successful poll in ${failures} attempts; changes may be missed until the endpoint answers again.`,
+  recovered: "The endpoint answers again; watching resumed.",
+  historyGap: (missed: number) => `The ledger advanced ${missed} ledgers since the last poll, beyond the endpoint's retention window; changes in that gap may be missed.`,
+  accountMissing: "No account ledger entry at this address; it may have been merged. Watching continues.",
+  webhookFailed: (url: string, attempts: number) => `Could not deliver an event to ${url} after ${attempts} attempts; polling continues.`,
+  execFailed: (cmd: string) => `Could not run ${cmd}; polling continues.`,
 } as const;

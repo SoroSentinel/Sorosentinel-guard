@@ -11,6 +11,7 @@ import {
 import { parseBook, type AddressBookReport } from "./addressbook.ts";
 import { parseAuditAddress, renderAudit, runAudit } from "./audit.ts";
 import { parseContractAddress, renderContract, runContract } from "./contract.ts";
+import { DEFAULT_EVERY_MS, MIN_EVERY_MS, runWatch } from "./watch.ts";
 import { checkEndpoint } from "./endpoint.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
 import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
@@ -29,7 +30,7 @@ import {
   type CheckRun,
   type FailOn,
 } from "./check.ts";
-import { COMMANDS, AUDIT, CONTRACT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
+import { COMMANDS, AUDIT, CONTRACT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T, WATCH } from "./text.ts";
 
 export { EXIT, VERSION };
 export { exitFor } from "./check.ts";
@@ -56,6 +57,10 @@ const OPTIONS = {
   asset: { type: "string", multiple: true },
   scanner: { type: "string" },
   "scanner-sha256": { type: "string" },
+  every: { type: "string" },
+  state: { type: "string" },
+  webhook: { type: "string" },
+  exec: { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -101,6 +106,7 @@ async function run(io: Io): Promise<number> {
   if (command === "codes") return codes(io, values["json"] === true);
   if (command === "audit") return audit(io, values, positionals);
   if (command === "contract") return contract(io, values, positionals);
+  if (command === "watch") return watch(io, values, positionals);
   return check(io, values, positionals);
 }
 
@@ -407,6 +413,86 @@ async function contract(io: Io, values: Values, positionals: string[]): Promise<
   if (settings.json) io.out(jsonify(run.document) + "\n");
   else io.out(renderContract(run.document, settings.color ? COLOR : PLAIN));
   return run.exitCode;
+}
+
+// ---------------------------------------------------------------- watch
+
+async function watch(io: Io, values: Values, positionals: string[]): Promise<number> {
+  if (positionals.length !== 1) throw new CliError(EXIT.usage, "missing_address", WATCH.watchNeedsAddress);
+  const settings = readSettings(io, values);
+  const network = resolveNetwork(settings.networkFlag, null, io.env["SOROSENTINEL_NETWORK"]);
+  if (!network.ok) {
+    throw network.error === "unknown_name"
+      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
+      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
+  }
+  const address = parseAuditAddress(positionals[0] ?? "");
+  if (settings.rpc === null) throw new CliError(EXIT.config, "rpc_required", WATCH.needsRpc);
+
+  const everyRaw = typeof values["every"] === "string" ? values["every"] : undefined;
+  const everyMs = everyRaw === undefined ? DEFAULT_EVERY_MS : durationMs(everyRaw);
+  if (everyMs === null || everyMs < MIN_EVERY_MS) throw new CliError(EXIT.usage, "bad_every", WATCH.badEvery(MIN_EVERY_MS / 1000));
+
+  let webhook: string | null = null;
+  const webhookRaw = typeof values["webhook"] === "string" ? values["webhook"].trim() : "";
+  if (webhookRaw !== "") {
+    let parsed: URL;
+    try {
+      parsed = new URL(webhookRaw);
+    } catch {
+      throw new CliError(EXIT.usage, "bad_webhook", WATCH.badWebhook);
+    }
+    if (parsed.protocol !== "https:") throw new CliError(EXIT.usage, "bad_webhook", WATCH.badWebhook);
+    webhook = parsed.href;
+  }
+
+  const execRaw = typeof values["exec"] === "string" ? values["exec"].trim() : "";
+  if (execRaw.includes("\0") || execRaw.includes("\n")) throw new CliError(EXIT.usage, "bad_exec", WATCH.badExec);
+  const exec = execRaw === "" ? null : execRaw;
+
+  const statePath = typeof values["state"] === "string" ? values["state"] : defaultStatePath(io, networkName(network.passphrase), address.normalized);
+  const assets = Array.isArray(values["asset"]) ? (values["asset"] as string[]) : [];
+  const control = { stopped: false };
+  io.onStop?.(() => {
+    control.stopped = true;
+  });
+
+  return runWatch({
+    address: positionals[0] ?? "",
+    networkPassphrase: network.passphrase,
+    networkSource: network.source,
+    rpc: settings.rpc,
+    assets,
+    everyMs,
+    statePath,
+    webhook,
+    exec,
+    timeoutMs: settings.timeoutMs,
+    fetch: io.fetch,
+    readFile: (path, max) => io.readFile(path, max),
+    writeFile: io.writeFile ?? null,
+    run: io.run ?? null,
+    sleep: io.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    now: io.now,
+    out: io.out,
+    control,
+  });
+}
+
+function durationMs(raw: string): number | null {
+  const m = /^(\d+)(s|m|h)$/.exec(raw);
+  if (m === null) return null;
+  const n = Number(m[1]);
+  const ms = m[2] === "s" ? n * 1000 : m[2] === "m" ? n * 60_000 : n * 3_600_000;
+  return Number.isSafeInteger(ms) ? ms : null;
+}
+
+function defaultStatePath(io: Io, network: string, address: string): string {
+  const xdg = io.env["XDG_CONFIG_HOME"]?.trim();
+  const home = io.env["HOME"]?.trim();
+  const base = xdg !== undefined && xdg !== "" ? xdg : home !== undefined && home !== "" ? `${home}/.config` : null;
+  if (base === null) throw new CliError(EXIT.config, "state_path", WATCH.statePath);
+  return `${base}/sorosentinel/watch/${network}-${address}.json`;
 }
 
 // ---------------------------------------------------------------- codes

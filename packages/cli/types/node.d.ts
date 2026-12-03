@@ -6,6 +6,8 @@ declare module "node:fs" {
   export function readFileSync(path: string | URL, encoding: "utf8"): string;
   export function readdirSync(path: string | URL): string[];
   export function statSync(path: string): { isDirectory(): boolean; size: number };
+  export function mkdirSync(path: string, options: { recursive: boolean }): string | undefined;
+  export function writeFileSync(path: string, data: string, encoding: "utf8"): void;
 }
 
 declare module "node:crypto" {
@@ -57,6 +59,10 @@ interface NodeWritable {
   on(event: "error", listener: (err: { code?: string }) => void): void;
 }
 
+interface NodeProcessSignals {
+  on(event: "SIGINT" | "SIGTERM", listener: () => void): void;
+}
+
 declare const process: {
   readonly argv: string[];
   readonly version: string;
@@ -64,6 +70,7 @@ declare const process: {
   readonly stdin: NodeReadable;
   readonly stdout: NodeWritable;
   readonly stderr: NodeWritable;
+  on: NodeProcessSignals["on"];
   exitCode: number | undefined;
   exit(code: number): never;
 };

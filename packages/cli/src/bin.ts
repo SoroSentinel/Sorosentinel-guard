@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Entry point: binds `main` to the real process. All logic lives in main.ts.
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 
 import type { BytesResult, Io, ReadResult, RunOutcome, RunRequest } from "./io.ts";
@@ -117,6 +117,18 @@ function run(req: RunRequest): Promise<RunOutcome> {
   });
 }
 
+/** Creates the parent directory so `watch --state` works on a first run. */
+function writeFile(path: string, text: string): boolean {
+  try {
+    const slash = path.lastIndexOf("/");
+    if (slash > 0) mkdirSync(path.slice(0, slash), { recursive: true });
+    writeFileSync(path, text, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const io: Io = {
   argv: process.argv.slice(2),
   env: process.env,
@@ -126,6 +138,12 @@ const io: Io = {
   readFile,
   readFileBytes,
   run,
+  writeFile,
+  onStop: (handler) => {
+    process.on("SIGINT", handler);
+    process.on("SIGTERM", handler);
+  },
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   out: (t) => void process.stdout.write(t),
   err: (t) => void process.stderr.write(t),
   now: () => new Date(),
