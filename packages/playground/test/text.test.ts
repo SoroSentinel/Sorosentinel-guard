@@ -37,8 +37,10 @@ describe("page source rules", () => {
   it("makes no network calls of its own", () => expect(sources).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/));
   it("the page forbids all connections in its CSP", () => expect(read("../static/index.html")).toContain("connect-src 'none'"));
   it("the page has no visible text of its own", () => {
-    const html = read("../static/index.html").replace(/<!--[\s\S]*?-->/g, "").replace(/<head>[\s\S]*<\/head>/, "");
-    const text = html.replace(/<[^>]+>/g, "").trim();
-    expect(text.replace(/SoroSentinel/g, "").trim()).toBe("");
+    const html = read("../static/index.html");
+    const body = html.slice(html.indexOf("<body>"));
+    // Text between one tag's ">" and the next "<"; comments hold no "<" or ">" inside.
+    const text = [...body.matchAll(/>([^<>]*)</g)].map((m) => (m[1] ?? "").trim()).filter((t) => t !== "");
+    expect(text).toEqual(["SoroSentinel"]);
   });
 });
