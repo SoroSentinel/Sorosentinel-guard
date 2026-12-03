@@ -42,7 +42,9 @@ export function parseBook(text: string): BookParse {
   let duplicates = 0;
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const line = (lines[i] ?? "").replace(/#.*$/, "").trim();
+    const raw = lines[i] ?? "";
+    const hash = raw.indexOf("#");
+    const line = (hash === -1 ? raw : raw.slice(0, hash)).trim();
     if (line === "") continue;
     const [first = "", ...rest] = line.split(/\s+/);
     const address = normalize(first);
