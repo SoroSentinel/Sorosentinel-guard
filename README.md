@@ -26,17 +26,13 @@ It is part of **SoroSentinel**, security tooling for the Stellar ecosystem. Soro
 | In a wallet | Call `analyze()` before the signing prompt ([integrator guide](#wallet-integrator-guide)), or link users to a check with a [Check in SoroSentinel](packages/playground/README.md#check-in-sorosentinel-links) link. |
 | As a browser extension | Load `packages/extension` unpacked ([extension docs](packages/extension/README.md)). |
 
-[![30 seconds in the playground: a signer change after 49 payments, a lookalike address, and a secret key refused](media/playground-demo.jpg)](https://sorosentinel.github.io/Sorosentinel-guard/)
+[![A 28-second recording of the playground: a signer change found at operation 49 of 50, a lookalike address flagged against an address book, and a secret key refused](media/playground-demo.jpg)](media/playground-demo.mp4)
 
-The clip uses only the playground's own example fixtures. Re-record it with
+The recording is the real playground running the repository's own example fixtures. Re-record it with
 `python3 packages/playground/scripts/record-demo.py packages/playground/dist`
 (needs Python Playwright and ffmpeg).
 
 ## Watch it work
-
-[![A 26-second recording of the playground: a signer change found at operation 49 of 50, a lookalike address flagged against an address book, and a secret key refused](media/playground-demo.jpg)](media/playground-demo.mp4)
-
-The recording above is the real playground running the repository's own test fixtures. `packages/playground/scripts/record-demo.py` re-records it.
 
 [![A 23-second film: the word "safe" struck through, then a decoded transaction's findings panel, then the terms on Guard's own blocklist struck through one by one](media/sorosentinel-guard.jpg)](media/sorosentinel-guard.mp4)
 
