@@ -75,6 +75,9 @@ interface ChromeApi {
   tabs: {
     query(query: { active: boolean; currentWindow: boolean }): Promise<ChromeTab[]>;
   };
+  windows: {
+    create(createData: { url: string; type: "popup"; width?: number; height?: number }): Promise<unknown>;
+  };
   scripting: {
     executeScript(injection: ChromeScriptInjection): Promise<ChromeInjectionResult[]>;
   };

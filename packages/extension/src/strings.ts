@@ -175,6 +175,8 @@ export const T = {
     allowHelp: "Chrome asks only for the host in the URL above, and only when you press this button.",
     granted: "Access granted for this host.",
     denied: "Access was not granted. Paste the snapshot JSON above to use a snapshot without network access.",
+    policyBlocked:
+      "This browser will not ask for host access, which a managed policy can cause. Paste the snapshot JSON above to use a snapshot without network access.",
     save: "Save settings",
     saved: "Settings saved.",
     badUrl: "The Intel snapshot URL must be an https URL without a username or password.",

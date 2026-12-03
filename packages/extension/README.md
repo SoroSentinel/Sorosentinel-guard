@@ -90,9 +90,15 @@ turned into links.
 
 - The extension has not been loaded in a real Chrome build in this environment;
   the bundle and the pure logic are tested, not the browser wiring.
-- `chrome.action.openPopup()` (Chrome 127+) is called after a context-menu click
-  but is optional at runtime: if it is refused, the badge shows and the next
-  toolbar click reads the pending value.
+- `chrome.action.openPopup()` (Chrome 127+) is tried after a context-menu click;
+  if it is refused, the extension opens `popup.html` in a standalone popup
+  window, and failing that the badge shows and the next toolbar click reads the
+  pending value.
+- A host-permission request that throws (for example because a managed
+  enterprise policy disables the prompt) is shown as "will not ask for host
+  access" and paste mode remains available; it never claims access was granted.
 - `TODO(verify)`: `chrome.permissions.contains`/`request` behavior on managed
   enterprise policies, and whether Chrome keeps `storage.session` across an
-  extension reload in every supported version.
+  extension reload in every supported version. The hand-off is designed to
+  survive service-worker restarts while the browser stays open and to be
+  cleared when the browser closes.

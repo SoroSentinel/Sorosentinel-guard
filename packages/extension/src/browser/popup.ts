@@ -474,9 +474,14 @@ async function requestHost(): Promise<void> {
     showNote(ui.settingsNote, T.settings.badUrl);
     return;
   }
-  // Called synchronously from the click handler so the gesture is still valid.
-  const granted = await chrome.permissions.request({ origins: [url.pattern] });
-  showNote(ui.settingsNote, granted ? T.settings.granted : T.settings.denied);
+  try {
+    // Called synchronously from the click handler so the gesture is still valid.
+    const granted = await chrome.permissions.request({ origins: [url.pattern] });
+    showNote(ui.settingsNote, granted ? T.settings.granted : T.settings.denied);
+  } catch {
+    // A managed enterprise policy can disable the prompt outright; never imply access.
+    showNote(ui.settingsNote, T.settings.policyBlocked);
+  }
 }
 
 async function saveBook(): Promise<void> {

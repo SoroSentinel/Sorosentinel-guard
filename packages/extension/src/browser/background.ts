@@ -26,10 +26,24 @@ async function handleClick(info: ChromeContextMenuInfo): Promise<void> {
   await chrome.storage.session.set({ [PENDING_KEY]: pending });
   if (pending.kind === "none") return;
   await chrome.action.setBadgeText({ text: "1" });
+  await openInspector();
+}
+
+async function openInspector(): Promise<void> {
   try {
-    // Chrome 127+. Without it the user clicks the toolbar icon, which reads the pending value.
-    await chrome.action.openPopup?.();
+    // Chrome 127+. Opening the toolbar popup can be refused; fall through.
+    if (chrome.action.openPopup !== undefined) {
+      await chrome.action.openPopup();
+      return;
+    }
   } catch {
-    // Opening the popup needs a user gesture the browser may not grant here.
+    // Needs a user gesture the browser may not grant here.
+  }
+  try {
+    // Fallback: a standalone popup window over the same page. The pending value
+    // stays in storage.session until the page reads and clears it.
+    await chrome.windows.create({ url: chrome.runtime.getURL("popup.html"), type: "popup", width: 420, height: 640 });
+  } catch {
+    // The badge remains; the next toolbar click opens the popup and reads the value.
   }
 }

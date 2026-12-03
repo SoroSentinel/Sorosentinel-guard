@@ -6,6 +6,10 @@ import { contextMenuInput, type ContextMenuInfo } from "./sep7.ts";
  * What the context menu hands to the extension page. A secret key anywhere in
  * the selection stops it here: the key is never written to storage, never
  * passed to the page and never echoed.
+ *
+ * The hand-off lives in `chrome.storage.session`: it survives service-worker
+ * restarts while the browser stays open, and is cleared when the browser closes,
+ * so a selection never outlives the session.
  */
 
 export const PENDING_KEY = "pending";
