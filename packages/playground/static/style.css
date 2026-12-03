@@ -96,7 +96,9 @@ h1 {
 
 @media (max-width: 900px) {
   .layout {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): a plain 1fr can't shrink below its widest child, so a long
+       command in the terminal box would widen the whole page on phones. */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

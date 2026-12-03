@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Fixed: on screens narrower than 900px the playground was wider than the screen (879px at a 390px phone width), because the one-column layout could not shrink below the long install command in the terminal box. That line now scrolls inside its own box.
+
 ## [0.2.0] - 2026-12-03
 
 First version released through the `cli-release` workflow.
