@@ -98,6 +98,7 @@ const COMMANDS_HELP = `Commands
   audit <G...>    Report how an account can be authorized today
   contract <C...> Scan a deployed contract's WASM with the pinned scanner
   watch <G...>    Emit a JSON event whenever an account changes
+  allowances <G...> List token allowances; optionally build an unsigned revoke
   codes           List every finding and not-checked code
   help            Show this help
   version         Print the version`;
@@ -139,6 +140,8 @@ Options
       --state <file>      "watch": where the baseline is kept
       --webhook <url>     "watch": POST each event to an https URL
       --exec <path>       "watch": run this program per event, event on stdin
+      --build-revoke C:G  "allowances": build an unsigned revoke envelope
+                          for this token:spender row (never signed)
       --as-of <time>      Reference time, ISO 8601 (default: now)
       --timeout <ms>      Per-request network timeout (default 10000)
       --offline           Ignore RPC and Intel settings from the environment
@@ -259,7 +262,7 @@ Run "sorosentinel help" for every option.`,
   authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
 } as const;
 
-export const COMMANDS = ["check", "audit", "contract", "watch", "codes", "help", "version"] as const;
+export const COMMANDS = ["check", "audit", "contract", "watch", "allowances", "codes", "help", "version"] as const;
 
 /** `sorosentinel audit` output. Facts read from one ledger entry, never a judgment. */
 export const AUDIT = {
@@ -385,4 +388,51 @@ export const WATCH = {
   accountMissing: "No account ledger entry at this address; it may have been merged. Watching continues.",
   webhookFailed: (url: string, attempts: number) => `Could not deliver an event to ${url} after ${attempts} attempts; polling continues.`,
   execFailed: (cmd: string) => `Could not run ${cmd}; polling continues.`,
+} as const;
+
+/** `sorosentinel allowances` output. Index facts and live simulation results, never a judgment. */
+export const ALLOWANCES = {
+  title: "Token allowances:",
+  muxed: "Input was a muxed M... address; this list uses its underlying G... account.",
+  network: "Network",
+  ledger: "Latest ledger",
+  sourceIndex: "Allowance index",
+  sourceEvents: "History source",
+  coverage: (from: number, to: number) => `Indexed events cover ledgers ${from} to ${to}.`,
+  coverageUnknown: "The index did not report its coverage window; older allowances may be missing.",
+  none: (from: number) =>
+    `None found in indexed history since ledger ${from}. Absence of data is not a guarantee: only the covered window and the live check ran.`,
+  noneUnknown: "None found in the index. Absence of data is not a guarantee.",
+  list: "Allowances",
+  amount: "amount",
+  expiration: "expiration ledger",
+  never: "never",
+  indexed: "indexed value; live check did not run",
+  notChecked: "Not checked",
+  statusLive: "live",
+  statusExpired: "expired (the expiration ledger has passed)",
+  statusNotLive: "not live (the live check returns 0)",
+  statusNotVerified: "not verified (the live check failed; indexed value shown)",
+  statusUnanalyzable: "unanalyzable (the token did not answer allowance as an i128)",
+  noIndex: "No allowance index is configured, so only RPC events from about 7 days were scanned.",
+  indexUnreachable: (d: string) => `The allowance index at ${d} was unreachable; fell back to RPC events from about 7 days.`,
+  indexNotFound: (d: string) => `The allowance index at ${d} has no entry for this account; fell back to RPC events from about 7 days.`,
+  indexUnreadable: (d: string) => `The allowance index reply from ${d} could not be read; fell back to RPC events from about 7 days.`,
+  eventsUnavailable: (d: string) => `The RPC endpoint ${d} did not answer the event scan; no allowance list was produced.`,
+  tooManyRows: (n: number, max: number) => `The index listed ${n} allowances; this build checks at most ${max}. Nothing was checked.`,
+  rpcFailure: (display: string, detail: string) => `The RPC endpoint ${display} could not read the ledger (${detail}).`,
+  rpcMismatch: (got: string, want: string) => `The RPC endpoint serves ${got}, not ${want}; nothing was fetched from it.`,
+  unanalyzable: (what: string) => `The endpoint's reply could not be read (${what}); nothing was assumed.`,
+  accountNotFound: (n: string) => `No account ledger entry on ${n}.`,
+  accountNotFoundHint: "The live check and the revoke builder both need the account's sequence number; nothing was assumed.",
+  needsRpc: "--rpc is required: allowances re-checks each row live and needs the account's ledger entry. No ledger data is fetched without it.",
+  allowancesNeedsAddress: "Usage: sorosentinel allowances <G...> --rpc <https url> [--intel <https url>] [--build-revoke C...:G...]",
+  badRevoke: "--build-revoke takes C...:G... (token:spender); both must be valid addresses.",
+  secretKey: "That looks like a Stellar secret key (S...). It was refused and not shown; pass the token and spender instead.",
+  noSuchAllowance: (v: string) => `No allowance row matches ${v}; nothing was built.`,
+  revokeBuild: "The revoke envelope could not be built from this account entry; nothing was output.",
+  revokeTitle: "Revoke transaction, unsigned:",
+  revokeNote: "Review it and sign in your wallet. This tool never signs, submits, or asks for a key.",
+  attribution:
+    "Allowances are read from approve events and re-checked by simulation at the stated ledger; an observation, not a determination of intent or wrongdoing.",
 } as const;

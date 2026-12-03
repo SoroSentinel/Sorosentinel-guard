@@ -10,9 +10,11 @@ import {
 
 import { parseBook, type AddressBookReport } from "./addressbook.ts";
 import { parseAuditAddress, renderAudit, runAudit } from "./audit.ts";
+import { renderAllowances, runAllowances } from "./allowances.ts";
 import { parseContractAddress, renderContract, runContract } from "./contract.ts";
 import { DEFAULT_EVERY_MS, MIN_EVERY_MS, runWatch } from "./watch.ts";
 import { checkEndpoint } from "./endpoint.ts";
+import { containsSecretSeed } from "./input.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
 import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
 import { COLOR, PLAIN, renderAddressBook, renderAuthEntry, renderTransaction, type ReportContext } from "./render.ts";
@@ -30,7 +32,7 @@ import {
   type CheckRun,
   type FailOn,
 } from "./check.ts";
-import { COMMANDS, AUDIT, CONTRACT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T, WATCH } from "./text.ts";
+import { COMMANDS, ALLOWANCES, AUDIT, CONTRACT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T, WATCH } from "./text.ts";
 
 export { EXIT, VERSION };
 export { exitFor } from "./check.ts";
@@ -61,6 +63,7 @@ const OPTIONS = {
   state: { type: "string" },
   webhook: { type: "string" },
   exec: { type: "string" },
+  "build-revoke": { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -107,6 +110,7 @@ async function run(io: Io): Promise<number> {
   if (command === "audit") return audit(io, values, positionals);
   if (command === "contract") return contract(io, values, positionals);
   if (command === "watch") return watch(io, values, positionals);
+  if (command === "allowances") return allowances(io, values, positionals);
   return check(io, values, positionals);
 }
 
@@ -493,6 +497,43 @@ function defaultStatePath(io: Io, network: string, address: string): string {
   const base = xdg !== undefined && xdg !== "" ? xdg : home !== undefined && home !== "" ? `${home}/.config` : null;
   if (base === null) throw new CliError(EXIT.config, "state_path", WATCH.statePath);
   return `${base}/sorosentinel/watch/${network}-${address}.json`;
+}
+
+// ---------------------------------------------------------------- allowances
+
+async function allowances(io: Io, values: Values, positionals: string[]): Promise<number> {
+  if (positionals.length !== 1) throw new CliError(EXIT.usage, "missing_address", ALLOWANCES.allowancesNeedsAddress);
+  const settings = readSettings(io, values);
+  const network = resolveNetwork(settings.networkFlag, null, io.env["SOROSENTINEL_NETWORK"]);
+  if (!network.ok) {
+    throw network.error === "unknown_name"
+      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
+      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
+  }
+  parseAuditAddress(positionals[0] ?? "");
+  if (settings.rpc === null) throw new CliError(EXIT.config, "rpc_required", ALLOWANCES.needsRpc);
+
+  let buildRevoke: string | null = null;
+  const revokeRaw = typeof values["build-revoke"] === "string" ? values["build-revoke"].trim() : "";
+  if (revokeRaw !== "") {
+    if (containsSecretSeed(revokeRaw)) throw new CliError(EXIT.usage, "secret_key", ALLOWANCES.secretKey);
+    buildRevoke = revokeRaw;
+  }
+
+  const run = await runAllowances({
+    address: positionals[0] ?? "",
+    networkPassphrase: network.passphrase,
+    networkSource: network.source,
+    rpc: settings.rpc,
+    intel: settings.intel,
+    timeoutMs: settings.timeoutMs,
+    asOf: settings.asOf,
+    buildRevoke,
+    fetch: io.fetch,
+  });
+  if (settings.json) io.out(jsonify(run.document) + "\n");
+  else io.out(renderAllowances(run.document, settings.color ? COLOR : PLAIN));
+  return run.exitCode;
 }
 
 // ---------------------------------------------------------------- codes

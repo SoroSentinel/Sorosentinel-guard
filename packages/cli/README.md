@@ -127,6 +127,31 @@ arguments (no shell). An `S…` seed is refused everywhere and never echoed.
 Events use `sorosentinel.cli.watch-event/1`; the state file uses
 `sorosentinel.cli.watch-state/1`. SIGINT flushes state and exits 0.
 
+## Token allowances (`allowances`)
+
+`sorosentinel allowances <G…> --rpc <https url> [--intel <https url>]` lists the
+SEP-41 allowances the account has granted. It reads Intel's index
+(`GET /v1/allowances/{account}`), then re-checks every row live by simulating
+the token's `allowance(from, spender)`; the live reply wins over the index.
+
+With no index configured, or when the index is unreachable or unreadable, it
+scans RPC contract events for about 7 days (`approve` topics) and marks the
+result `partial` with `NC-OLDER-HISTORY`, because older allowances may be
+missing. An empty list always states its coverage window and says that absence
+of data is not a guarantee.
+
+Each row is `live`, `expired` (its expiration ledger has passed, even if the
+live amount is positive), `not_live` (the live check returns 0), `not_verified`
+(the live check failed; the indexed amount is shown) or `unanalyzable` (the
+token did not answer `allowance` as an `i128`). Anything not live-checked is
+listed as not checked; nothing is truncated. `--json` prints
+`sorosentinel.cli.allowances/1` with amounts as decimal strings.
+
+`--build-revoke C…:G…` builds an **unsigned** `approve(from, spender, 0,
+current_ledger)` envelope for one listed row and prints it as XDR. It is never
+signed, submitted, or sent anywhere; review it and sign in your wallet. The CLI
+never asks for a key, and an `S…` seed is refused without being echoed.
+
 ## Exit codes
 
 | Code | Meaning |
