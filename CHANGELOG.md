@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- CLI: `sorosentinel snapshot fetch --pin <id>=<key>` downloads Intel's published snapshot, verifies the signature against the pinned key, checks freshness and `--min-version`, and saves only after it verifies; `check --snapshot-url <https url>` does the same download for one run. Both require a pin, use https with a 40 MiB streaming cap and a timeout, and refuse redirects that leave https. A failed download is exit 5; a snapshot that downloads but does not verify is carried into the result as `snapshot: stale`/rejection with status `partial` and `NC-COUNTERPARTY-SIGNALS` (BUILD_PLAN_SOLID S1 step 4).
+
 - Experiment E2 output now measures the checks: `replay.ts` also prints findings per code, p50/p95 offline `analyze` latency, the input ledger range and the SDK version, and accepts the replay-set shape `{hash, envelope_xdr, ledger}` (BUILD_PLAN_SOLID S2 phase 1, steps 1–2). `export-rpc-txs.ts` records `hash` and `ledger` and takes `--seed` for a reproducible reservoir sample. `make replay-smoke` runs a committed 200-transaction offline sample (synthetic test-key fixtures, not a network capture) in its own CI job and fails above the PRD's 2% unanalyzable rate. `docs/measurements.md` is not included: it needs the G4 review first.
 
 - 30-second playground clip (`media/playground-demo.mp4` + poster), recorded from the built page by `packages/playground/scripts/record-demo.py` (Playwright + ffmpeg, no new dependency) and embedded under README "Try it". The script fails instead of saving a clip if the page or an example renders nothing (BUILD_PLAN_SOLID S4).
