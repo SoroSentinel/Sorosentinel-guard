@@ -276,6 +276,14 @@ function parseIndex(text: string, account: string, display: string): IndexRead {
   const fromLedger = optionalNumber(body["covered_from_ledger"]);
   const toLedger = optionalNumber(body["covered_to_ledger"]);
   if (latestLedger === undefined || fromLedger === undefined || toLedger === undefined) return unreadable;
+  // Intel reports null coverage until its projection has processed a ledger.
+  // That is not a malformed reply and not "no allowances exist": rows without
+  // coverage would contradict the contract, so only an empty one is accepted.
+  if (toLedger === null) {
+    if (body["allowances"].length > 0) return unreadable;
+    return { ok: false, detail: ALLOWANCES.indexNoCoverage(display) };
+  }
+  if (latestLedger === null || fromLedger === null || fromLedger > toLedger) return unreadable;
   const rows: IndexRow[] = [];
   for (const raw of body["allowances"]) {
     if (!isRecord(raw)) return unreadable;
@@ -285,7 +293,7 @@ function parseIndex(text: string, account: string, display: string): IndexRead {
     const expirationLedger = number(raw["expiration_ledger"]);
     const lastEventLedger = number(raw["last_event_ledger"]);
     if (typeof token !== "string" || typeof spender !== "string") return unreadable;
-    if (typeof amount !== "string" || !/^(0|[1-9]\d{0,18})$/.test(amount)) return unreadable;
+    if (typeof amount !== "string" || !/^(0|[1-9]\d{0,38})$/.test(amount)) return unreadable;
     if (expirationLedger === null || lastEventLedger === null) return unreadable;
     const cleanToken = sanitizeUntrusted(token).slice(0, 64);
     const cleanSpender = sanitizeUntrusted(spender).slice(0, 64);

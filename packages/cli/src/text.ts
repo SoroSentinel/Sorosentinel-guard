@@ -417,6 +417,8 @@ export const ALLOWANCES = {
   noIndex: "No allowance index is configured, so only RPC events from about 7 days were scanned.",
   indexUnreachable: (d: string) => `The allowance index at ${d} was unreachable; fell back to RPC events from about 7 days.`,
   indexNotFound: (d: string) => `The allowance index at ${d} has no entry for this account; fell back to RPC events from about 7 days.`,
+  indexNoCoverage: (d: string) =>
+    `The allowance index at ${d} has not covered any ledger yet; fell back to RPC events from about 7 days.`,
   indexUnreadable: (d: string) => `The allowance index reply from ${d} could not be read; fell back to RPC events from about 7 days.`,
   eventsUnavailable: (d: string) => `The RPC endpoint ${d} did not answer the event scan; no allowance list was produced.`,
   tooManyRows: (n: number, max: number) => `The index listed ${n} allowances; this build checks at most ${max}. Nothing was checked.`,

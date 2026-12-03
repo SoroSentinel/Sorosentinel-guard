@@ -327,6 +327,44 @@ describe("sorosentinel allowances", () => {
     lint(log(r));
   });
 
+  it("treats an index with no projection coverage as no coverage, not as malformed", async () => {
+    const uncovered = { ...(indexDoc([]) as Record<string, unknown>), covered_from_ledger: null, covered_to_ledger: null };
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
+      fetch: env({ intel: uncovered, rpc: { events: [] } }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(r.code).toBe(EXIT.partial);
+    expect(doc.intel.source).toBe("events");
+    expect(doc.intel.detail).toContain("has not covered any ledger yet");
+    expect(doc.coverage.complete).toBe(false);
+    lint(log(r));
+  });
+
+  it("rejects an index that lists rows without coverage", async () => {
+    const contradictory = {
+      ...(indexDoc([indexRow(TOKEN, SPENDER, "1")]) as Record<string, unknown>),
+      covered_from_ledger: null,
+      covered_to_ledger: null,
+    };
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
+      fetch: env({ intel: contradictory, rpc: { events: [] } }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(doc.intel.source).toBe("events");
+    expect(doc.intel.detail).toContain("could not be read");
+  });
+
+  it("accepts a full-precision i128 amount from the index", async () => {
+    const max = "170141183460469231731687303715884105727";
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
+      fetch: env({ intel: indexDoc([indexRow(TOKEN, SPENDER, max)]), rpc: { sim: () => simAmount(5n) } }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(r.code).toBe(EXIT.noIssues);
+    expect(doc.intel.source).toBe("index");
+    expect(doc.rows[0]?.indexed.amount).toBe(max);
+  });
+
   it("refuses an index that exceeds the row cap", async () => {
     const rows = Array.from({ length: 201 }, () => indexRow(TOKEN, SPENDER, "1"));
     const r = await run(["allowances", ACCOUNT, "--rpc", RPC, "--intel", INTEL], { fetch: env({ intel: indexDoc(rows), rpc: {} }) });
