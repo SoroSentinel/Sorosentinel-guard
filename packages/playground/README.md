@@ -40,6 +40,7 @@ clears it. A wallet or dApp can link users straight to a check the same way.
 make playground                   # bundles into packages/playground/dist
 pnpm --filter @sorosentinel/guard-playground test
 python3 packages/playground/scripts/browser-check.py packages/playground/dist /tmp/shots   # optional, needs Playwright
+python3 packages/playground/scripts/record-demo.py packages/playground/dist                # re-record media/playground-demo.mp4 + poster
 ```
 
 `browser-check.py` serves `dist/`, clicks every example in light mode, dark mode
