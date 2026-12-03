@@ -300,7 +300,7 @@ export function amount(v: bigint, e: Pick<BalanceEffect, "asset" | "assurance">)
   return `${sign}${whole}${frac === "" ? "" : `.${frac}`} ${code}`;
 }
 
-function assetLabel(asset: string): string {
+export function assetLabel(asset: string): string {
   if (asset === "native") return "XLM (native)";
   const [code, issuer] = asset.split(":");
   if (issuer !== undefined) return `${sanitizeUntrusted(code ?? "")} · issuer ${sanitizeUntrusted(issuer)}`;
