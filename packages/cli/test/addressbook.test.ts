@@ -35,6 +35,12 @@ describe("parseBook", () => {
     expect(parseBook(`${DEST}\n${Keypair.random().secret()}\n`)).toEqual({ ok: false, error: "secret_key" });
   });
 
+  it("a line of many # characters is a comment and parses in linear time", () => {
+    const start = Date.now();
+    expect(parseBook(`${"#".repeat(200_000)}\n${DEST}`)).toMatchObject({ ok: true, entries: [{ address: DEST }] });
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
   it("strips control and bidi characters from labels", () => {
     const r = parseBook(`${DEST} Ex‮change\u0007`);
     expect(r.ok && r.entries[0]?.label).toBe("Exchange");
