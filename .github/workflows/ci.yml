@@ -21,3 +21,4 @@ jobs:
       - run: make deps
       - run: make verify
       - run: make playground
+      - run: make package-check

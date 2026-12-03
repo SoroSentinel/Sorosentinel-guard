@@ -3,7 +3,7 @@
 
 PNPM ?= pnpm
 
-.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify extension playground
+.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify extension playground package package-check
 
 deps:
 	$(PNPM) install --frozen-lockfile
@@ -63,3 +63,11 @@ extension:
 # Builds the web playground into packages/playground/dist (deployed to GitHub Pages).
 playground:
 	cd packages/playground && node scripts/build.mjs
+
+# Builds the publishable `sorosentinel` npm package into packages/cli/dist.
+package:
+	cd packages/cli && node scripts/build.mjs
+
+# Packs and installs that package in an empty folder, then runs its binaries (needs network once).
+package-check: package
+	cd packages/cli && node scripts/pack-smoke.mjs

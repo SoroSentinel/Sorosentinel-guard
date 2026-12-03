@@ -2,3 +2,5 @@ node_modules/
 replay/
 
 packages/extension/dist/
+packages/cli/dist/
+packages/playground/dist/
