@@ -96,6 +96,7 @@ export const SNAPSHOT_HINT: Partial<Record<SnapshotStatus, string>> = {
 const COMMANDS_HELP = `Commands
   check [input]   Check a transaction before you sign it (the default command)
   audit <G...>    Report how an account can be authorized today
+  contract <C...> Scan a deployed contract's WASM with the pinned scanner
   codes           List every finding and not-checked code
   help            Show this help
   version         Print the version`;
@@ -126,9 +127,13 @@ Options
       --pin <id>=<key>    Snapshot public key (G... or 64 hex); repeatable
       --min-version <n>   Refuse snapshots older than this version
       --max-age <sec>     Snapshot maximum age (default 900)
-  -k, --known <file>      Your address book: one address per line, optional
+      --known <file>      Your address book: one address per line, optional
                           label after it. Flags lookalike addresses.
                           Env: SOROSENTINEL_KNOWN
+      --asset CODE:ISSUER Read this trustline in "audit"; repeatable
+      --scanner <path>    "contract": the pinned scan binary, or
+                          docker:<image> to run it in a sandbox container
+      --scanner-sha256    "contract": expected sha256 of the local scan binary
       --as-of <time>      Reference time, ISO 8601 (default: now)
       --timeout <ms>      Per-request network timeout (default 10000)
       --offline           Ignore RPC and Intel settings from the environment
@@ -249,7 +254,7 @@ Run "sorosentinel help" for every option.`,
   authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
 } as const;
 
-export const COMMANDS = ["check", "audit", "codes", "help", "version"] as const;
+export const COMMANDS = ["check", "audit", "contract", "codes", "help", "version"] as const;
 
 /** `sorosentinel audit` output. Facts read from one ledger entry, never a judgment. */
 export const AUDIT = {
@@ -308,4 +313,50 @@ export const AUDIT = {
   unanalyzable: (what: string) => `The endpoint's reply could not be read (${what}); nothing was assumed.`,
   needsRpc: "--rpc is required: audit reads the account's ledger entry. No ledger data is fetched without it.",
   auditNeedsAddress: 'Usage: sorosentinel audit <G...> --rpc <https url>',
+} as const;
+
+export const CONTRACT = {
+  title: "Contract:",
+  network: "Network",
+  ledger: "Latest ledger",
+  wasm: "WASM sha256",
+  bytes: "bytes",
+  ruleset: "Scanner ruleset",
+  indicators: "Indicators",
+  noIndicators: "none reported by the scanner",
+  informational: "(informational)",
+  notChecked: "Not checked",
+  none: "none",
+  claimedMeta: "Metadata claimed by the WASM, untrusted:",
+  attribution:
+    "Static indicators from the scanner; informational indicators never raise a level alone. The contract's code was read, never run. An indicator, not a determination of intent or wrongdoing.",
+  sacNote: "This is a Stellar Asset Contract: its code is the protocol's, so there is no WASM to scan.",
+  invalidContract: (v: string) => `"${v}" is not a C... contract address.`,
+  secretKey: "That looks like a Stellar secret key (S...). It was refused and not shown; pass the contract address instead.",
+  needsRpc: "--rpc is required: contract needs the contract's ledger entries. No ledger data is fetched without it.",
+  contractNeedsAddress: "Usage: sorosentinel contract <C...> --rpc <https url> --scanner <path|docker:image>",
+  notFound: (n: string) => `No contract instance ledger entry on ${n}.`,
+  codeNotFound: (hash: string) => `No contract code entry for WASM sha256 ${hash}.`,
+  restoreNote: "The entry may not exist on this network, or it may be archived and need a restore before it can be read.",
+  rpcFailure: (display: string, detail: string) => `The RPC endpoint ${display} could not read the ledger (${detail}).`,
+  rpcMismatch: (got: string, want: string) => `The RPC endpoint serves ${got}, not ${want}; nothing was fetched from it.`,
+  unanalyzable: (what: string) => `The endpoint's reply could not be read (${what}); nothing was assumed.`,
+  tooLarge: (bytes: number, max: number) => `The contract's WASM is ${bytes} bytes; the scanner's cap is ${max}. Nothing was scanned.`,
+  needsRunner: "This build cannot start a scanner process.",
+  needsScanner: "--scanner is required: pass the pinned scan binary's path, or docker:<image>.",
+  badChecksum: "--scanner-sha256 must be 64 lowercase hex characters.",
+  badScanner: '--scanner must be a path or "docker:<image>".',
+  scannerMissing: (what: string) => `The scanner (${what}) was not found.`,
+  scannerHint: "Install the pinned Scan release, or pass --scanner with its path.",
+  dockerHint: "Docker was not found; install it, or pass --scanner with the scan binary's path.",
+  scannerUnreadable: (p: string) => `Could not read the scanner binary ${p} for its checksum.`,
+  scannerTooLarge: (max: number) => `The scanner binary is larger than ${max} bytes.`,
+  checksumNeedsFile: "--scanner-sha256 checks a local binary; it cannot check a docker: image.",
+  checksumUnsupported: "This build cannot read bytes for a checksum.",
+  checksumMismatch: (actual: string, expected: string) => `The scanner binary is sha256 ${actual}, not the expected ${expected}; it was not run.`,
+  scannerTimeout: (ms: number) => `The scanner sandbox did not finish within ${ms} ms; the result is partial.`,
+  scannerFailed: (detail: string) => `The scanner reported an error (${detail}); the code was not scanned.`,
+  scannerOutputUnreadable: "The scanner's output was not the documented ScanReport JSON; nothing was assumed.",
+  scannerOutputMismatch: "The scanner's output names a different WASM hash than the ledger entry; nothing was assumed.",
+  scannerOutputTooLarge: "The scanner's output was too large to read; nothing was assumed.",
 } as const;

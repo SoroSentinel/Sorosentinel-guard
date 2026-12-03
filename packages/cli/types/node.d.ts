@@ -8,6 +8,27 @@ declare module "node:fs" {
   export function statSync(path: string): { isDirectory(): boolean; size: number };
 }
 
+declare module "node:crypto" {
+  export function createHash(algorithm: "sha256"): {
+    update(data: Uint8Array | string): { digest(encoding: "hex"): string };
+  };
+}
+
+declare module "node:child_process" {
+  interface ChildStream {
+    on(event: "data", listener: (chunk: Uint8Array) => void): void;
+  }
+  export interface ChildProcess {
+    readonly stdin: { write(chunk: Uint8Array): boolean; end(): void };
+    readonly stdout: ChildStream;
+    readonly stderr: ChildStream;
+    on(event: "error", listener: (err: { code?: string }) => void): void;
+    on(event: "close", listener: (code: number | null) => void): void;
+    kill(signal: string): void;
+  }
+  export function spawn(command: string, args: string[], options: { stdio: ["pipe", "pipe", "pipe"] }): ChildProcess;
+}
+
 declare module "node:util" {
   export interface ParseArgsOption {
     type: "string" | "boolean";

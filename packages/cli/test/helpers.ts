@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 
-import type { Io, ReadResult } from "../src/io.ts";
+import type { BytesResult, Io, ReadResult, RunOutcome, RunRequest } from "../src/io.ts";
 import { main } from "../src/main.ts";
 
 export interface Run {
@@ -16,7 +16,10 @@ export interface FakeOptions {
   stdoutIsTTY?: boolean;
   env?: Record<string, string>;
   files?: Record<string, string | "DIR" | "EACCES">;
+  filesBytes?: Record<string, Uint8Array | "EACCES">;
   fetch?: (url: string, body: string) => Promise<Response>;
+  /** Fake scanner; without it, `contract` reports that this build cannot spawn. */
+  run?: (req: RunRequest) => Promise<RunOutcome>;
 }
 
 export const AS_OF = "2026-10-27T00:01:00Z";
@@ -51,6 +54,13 @@ export async function run(argv: string[], o: FakeOptions = {}): Promise<Run> {
       const bytes = new TextEncoder().encode(f).byteLength;
       return bytes > max ? { ok: false, reason: "too_large" } : { ok: true, text: f, bytes };
     },
+    readFileBytes: (path, max): BytesResult => {
+      const f = o.filesBytes?.[path];
+      if (f === undefined) return { ok: false, reason: "not_found" };
+      if (f === "EACCES") return { ok: false, reason: "unreadable" };
+      return f.byteLength > max ? { ok: false, reason: "too_large" } : { ok: true, bytes: f };
+    },
+    ...(o.run === undefined ? {} : { run: o.run }),
     out: (t) => {
       out += t;
     },

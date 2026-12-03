@@ -10,6 +10,7 @@ import {
 
 import { parseBook, type AddressBookReport } from "./addressbook.ts";
 import { parseAuditAddress, renderAudit, runAudit } from "./audit.ts";
+import { parseContractAddress, renderContract, runContract } from "./contract.ts";
 import { checkEndpoint } from "./endpoint.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
 import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
@@ -28,7 +29,7 @@ import {
   type CheckRun,
   type FailOn,
 } from "./check.ts";
-import { COMMANDS, AUDIT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
+import { COMMANDS, AUDIT, CONTRACT, FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, T } from "./text.ts";
 
 export { EXIT, VERSION };
 export { exitFor } from "./check.ts";
@@ -53,6 +54,8 @@ const OPTIONS = {
   file: { type: "string", short: "f" },
   known: { type: "string", short: "k" },
   asset: { type: "string", multiple: true },
+  scanner: { type: "string" },
+  "scanner-sha256": { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -97,6 +100,7 @@ async function run(io: Io): Promise<number> {
   if (command === "version") return print(io, `sorosentinel ${VERSION}\n`);
   if (command === "codes") return codes(io, values["json"] === true);
   if (command === "audit") return audit(io, values, positionals);
+  if (command === "contract") return contract(io, values, positionals);
   return check(io, values, positionals);
 }
 
@@ -365,6 +369,43 @@ async function audit(io: Io, values: Values, positionals: string[]): Promise<num
   });
   if (settings.json) io.out(jsonify(run.document) + "\n");
   else io.out(renderAudit(run.document, settings.color ? COLOR : PLAIN));
+  return run.exitCode;
+}
+
+// ---------------------------------------------------------------- contract
+
+async function contract(io: Io, values: Values, positionals: string[]): Promise<number> {
+  if (positionals.length !== 1) throw new CliError(EXIT.usage, "missing_contract", CONTRACT.contractNeedsAddress);
+  const settings = readSettings(io, values);
+  const network = resolveNetwork(settings.networkFlag, null, io.env["SOROSENTINEL_NETWORK"]);
+  if (!network.ok) {
+    throw network.error === "unknown_name"
+      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
+      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
+  }
+  parseContractAddress(positionals[0] ?? "");
+  if (settings.rpc === null) throw new CliError(EXIT.config, "rpc_required", CONTRACT.needsRpc);
+
+  const scanner = typeof values["scanner"] === "string" ? values["scanner"].trim() : "";
+  if (scanner === "") throw new CliError(EXIT.usage, "missing_scanner", CONTRACT.needsScanner);
+  const scannerShaRaw = typeof values["scanner-sha256"] === "string" ? values["scanner-sha256"].toLowerCase() : null;
+  if (scannerShaRaw !== null && !/^[0-9a-f]{64}$/.test(scannerShaRaw)) throw new CliError(EXIT.usage, "bad_scanner_checksum", CONTRACT.badChecksum);
+
+  const run = await runContract({
+    address: positionals[0] ?? "",
+    networkPassphrase: network.passphrase,
+    networkSource: network.source,
+    rpc: settings.rpc,
+    scanner,
+    scannerSha256: scannerShaRaw,
+    timeoutMs: settings.timeoutMs,
+    asOf: settings.asOf,
+    fetch: io.fetch,
+    readFileBytes: io.readFileBytes ?? null,
+    run: io.run ?? null,
+  });
+  if (settings.json) io.out(jsonify(run.document) + "\n");
+  else io.out(renderContract(run.document, settings.color ? COLOR : PLAIN));
   return run.exitCode;
 }
 

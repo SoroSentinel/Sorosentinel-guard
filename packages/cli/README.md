@@ -11,6 +11,8 @@ node packages/cli/src/bin.ts check -f tx.txt --network testnet
 node packages/cli/src/bin.ts check 'web+stellar:tx?xdr=…&network_passphrase=…'
 node packages/cli/src/bin.ts codes          # what every finding code means
 node packages/cli/src/bin.ts audit G… --rpc https://…   # how an account is controlled today
+node packages/cli/src/bin.ts contract C… --rpc https://… --scanner sorosentinel-scan
+node packages/cli/src/bin.ts contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
 ```
 
 Node 22.18+ or 23.6+ runs the TypeScript directly. On 22.12–22.17, add
@@ -76,6 +78,28 @@ network (with a hint to try the other network) or the entry cannot be decoded,
 and 5 when `--rpc` is missing, unreachable, or serves a different network.
 `--json` prints a `sorosentinel.cli.audit/1` document. As with `check`, an
 `S…` seed in the address or an asset is refused and never echoed.
+
+## Contract scan (`contract`)
+
+`sorosentinel contract <C…> --rpc <https url> --scanner <path|docker:image>` reads
+the contract's instance entry and code from Stellar RPC (`getLedgerEntries`),
+verifies the code hash, and runs the pinned Scan binary on the WASM over stdin.
+The WASM is read, never executed. Output is Scan's static indicators plus what it
+did not check; informational indicators never raise a level alone, and nothing
+here is a verdict about the contract's intent.
+
+A Stellar Asset Contract has no WASM to scan and is reported as such (exit 0).
+A code entry larger than Scan's 1 MiB module cap is refused before the scanner
+runs (`unanalyzable`). With `--scanner docker:<image>` the scanner runs as
+`docker run --rm -i --network none --read-only`, so it cannot reach the network.
+
+`--scanner-sha256 <hex>` pins the scanner binary by hash (local paths only, not
+docker images); a mismatch stops before anything is scanned. `--json` prints a
+`sorosentinel.cli.contract/1` document with the WASM SHA-256, size, ruleset
+version, indicators, not-checked codes and the WASM's claimed metadata
+(sanitized). Exits 3 when the scanner times out, 4 for a missing or oversized
+code entry, undecodable entries or scanner output that fails validation, and 5
+when RPC or the scanner is unreachable or misconfigured.
 
 ## Exit codes
 

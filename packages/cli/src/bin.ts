@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Entry point: binds `main` to the real process. All logic lives in main.ts.
 import { readFileSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
 
-import type { Io, ReadResult } from "./io.ts";
+import type { BytesResult, Io, ReadResult, RunOutcome, RunRequest } from "./io.ts";
 import { main } from "./main.ts";
 
 // `sorosentinel check ... | head` closes the pipe early; that is not an error.
@@ -46,6 +47,76 @@ function readFile(path: string, maxBytes: number): ReadResult {
   }
 }
 
+function readFileBytes(path: string, maxBytes: number): BytesResult {
+  try {
+    const st = statSync(path);
+    if (st.isDirectory()) return { ok: false, reason: "is_directory" };
+    if (st.size > maxBytes) return { ok: false, reason: "too_large" };
+    const data = readFileSync(path);
+    if (data.byteLength > maxBytes) return { ok: false, reason: "too_large" };
+    return { ok: true, bytes: data };
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    return { ok: false, reason: code === "ENOENT" || code === "ENOTDIR" ? "not_found" : "unreadable" };
+  }
+}
+
+const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+const MAX_STDERR_BYTES = 64 * 1024;
+
+/** No shell, capped output, and a kill on timeout: the scanner is hostile-input code too. */
+function run(req: RunRequest): Promise<RunOutcome> {
+  return new Promise((resolve) => {
+    const child = spawn(req.command, [...req.args], { stdio: ["pipe", "pipe", "pipe"] });
+    const outChunks: Uint8Array[] = [];
+    let outBytes = 0;
+    const errChunks: Uint8Array[] = [];
+    let errBytes = 0;
+    let settled = false;
+    const finish = (outcome: RunOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(outcome);
+    };
+    const concat = (chunks: Uint8Array[], bytes: number): Uint8Array => {
+      const all = new Uint8Array(bytes);
+      let at = 0;
+      for (const c of chunks) {
+        all.set(c, at);
+        at += c.byteLength;
+      }
+      return all;
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ ok: false, reason: "timeout", status: null, stderr: "" });
+    }, req.timeoutMs);
+    child.on("error", (e) => finish({ ok: false, reason: e.code === "ENOENT" ? "not_found" : "failed", status: null, stderr: "" }));
+    child.stdout.on("data", (chunk) => {
+      if (outBytes + chunk.byteLength > MAX_STDOUT_BYTES) {
+        child.kill("SIGKILL");
+        finish({ ok: false, reason: "too_large", status: null, stderr: "" });
+        return;
+      }
+      outChunks.push(chunk);
+      outBytes += chunk.byteLength;
+    });
+    child.stderr.on("data", (chunk) => {
+      if (errBytes < MAX_STDERR_BYTES) {
+        errChunks.push(chunk);
+        errBytes += chunk.byteLength;
+      }
+    });
+    child.on("close", (status) => {
+      if (status === 0) finish({ ok: true, status: 0, stdout: new TextDecoder().decode(concat(outChunks, outBytes)) });
+      else finish({ ok: false, reason: "failed", status, stderr: new TextDecoder().decode(concat(errChunks, Math.min(errBytes, MAX_STDERR_BYTES))) });
+    });
+    child.stdin.write(req.stdin);
+    child.stdin.end();
+  });
+}
+
 const io: Io = {
   argv: process.argv.slice(2),
   env: process.env,
@@ -53,6 +124,8 @@ const io: Io = {
   stdoutIsTTY: process.stdout.isTTY === true,
   readStdin,
   readFile,
+  readFileBytes,
+  run,
   out: (t) => void process.stdout.write(t),
   err: (t) => void process.stderr.write(t),
   now: () => new Date(),
