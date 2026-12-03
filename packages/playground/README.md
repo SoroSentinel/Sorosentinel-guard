@@ -59,9 +59,12 @@ https://sorosentinel.github.io/Sorosentinel-guard/#tx=<URL-encoded envelope or w
 ```
 
 `network` is optional; without it the page uses the input's own passphrase,
-then public. Build the URL with `sorosentinel link` from a terminal, or with
-`checkUrl()` from `@sorosentinel/cli` in code: both refuse anything the page
-would refuse. A badge to put next to the link:
+then public. Build the URL with `sorosentinel link` from a terminal; it refuses anything the
+page would refuse. In code, put only an envelope or a SEP-7 link in `tx` and
+build the fragment with `URLSearchParams`. (`checkUrl()` in
+`packages/cli/src/link.ts` does this inside the workspace, but the npm package
+ships only the command-line tools, so it can't be imported from `sorosentinel`
+yet.) A badge to put next to the link:
 
 ```markdown
 [![Check in SoroSentinel](https://raw.githubusercontent.com/SoroSentinel/Sorosentinel-guard/main/media/check-in-sorosentinel.svg)](https://sorosentinel.github.io/Sorosentinel-guard/#tx=…)

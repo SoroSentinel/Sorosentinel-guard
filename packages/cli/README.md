@@ -223,8 +223,10 @@ the input's own passphrase; a custom passphrase is refused, because the page
 would otherwise assume public. Everything `check` refuses (a secret key, an
 address, a hash, broken base64) is refused here with the same message, and no
 URL is printed. `--json` prints a `sorosentinel.cli.link/1` document.
-`checkUrl()` is exported for wallets and dApps that want to build the same
-link in code.
+`checkUrl()` builds the same link in code inside this workspace. The npm
+package ships only the command-line tools, so it is not importable from
+`sorosentinel` yet; outside the workspace, build the fragment with
+`URLSearchParams` as the playground README shows.
 
 ## Exit codes
 
