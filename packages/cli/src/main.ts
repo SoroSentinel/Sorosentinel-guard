@@ -4,6 +4,7 @@ import {
   DEFAULT_MAX_AGE_SECONDS,
   MAX_SNAPSHOT_BYTES,
   MAX_SIMULATION_TIMEOUT_MS,
+  checkSnapshot,
   type AnalysisResult,
   type AuthEntryAnalysisResult,
 } from "@sorosentinel/guard-core";
@@ -18,7 +19,7 @@ import { containsSecretSeed } from "./input.ts";
 import { MAX_INPUT_BYTES, type Io, type ReadFailure } from "./io.ts";
 import { networkName, resolveNetwork, type NetworkSource } from "./network.ts";
 import { COLOR, PLAIN, renderAddressBook, renderAuthEntry, renderTransaction, type ReportContext } from "./render.ts";
-import { parsePins, readSnapshot } from "./snapshot.ts";
+import { fetchSnapshot, parsePins, readSnapshot, snapshotUrl, type FetchFailure } from "./snapshot.ts";
 import {
   CliError,
   EXIT,
@@ -32,7 +33,10 @@ import {
   type CheckRun,
   type FailOn,
 } from "./check.ts";
-import { COMMANDS, ALLOWANCES, AUDIT, CONTRACT, FINDING_DESCRIPTION, LINK, NOT_CHECKED_DESCRIPTION, T, WATCH } from "./text.ts";
+import {
+  COMMANDS, ALLOWANCES, AUDIT, CONTRACT, FINDING_DESCRIPTION, LINK, NOT_CHECKED_DESCRIPTION, SNAPSHOT_HINT, SNAPSHOT_LABEL,
+  T, WATCH,
+} from "./text.ts";
 import { checkUrl } from "./link.ts";
 
 export { EXIT, VERSION };
@@ -45,6 +49,8 @@ const OPTIONS = {
   rpc: { type: "string" },
   intel: { type: "string" },
   snapshot: { type: "string" },
+  "snapshot-url": { type: "string" },
+  out: { type: "string" },
   pin: { type: "string", multiple: true },
   "min-version": { type: "string" },
   "max-age": { type: "string" },
@@ -108,6 +114,7 @@ async function run(io: Io): Promise<number> {
   if (values["help"] === true || command === "help") return print(io, T.usage + "\n");
   if (command === "version") return print(io, `sorosentinel ${VERSION}\n`);
   if (command === "codes") return codes(io, values["json"] === true);
+  if (command === "snapshot") return snapshot(io, values, positionals);
   if (command === "audit") return audit(io, values, positionals);
   if (command === "contract") return contract(io, values, positionals);
   if (command === "watch") return watch(io, values, positionals);
@@ -180,7 +187,7 @@ interface Settings {
   networkFlag: string | undefined;
   rpc: { url: string; display: string } | null;
   intel: { url: string; display: string } | null;
-  snapshot: { path: string; pins: Record<string, Uint8Array>; minVersion: number | undefined; maxAge: number } | null;
+  snapshot: { path: string | null; url: string | null; pins: Record<string, Uint8Array>; minVersion: number | undefined; maxAge: number } | null;
   known: string | null;
 }
 
@@ -204,7 +211,7 @@ async function check(io: Io, values: Values, positionals: string[]): Promise<num
     failOn: settings.failOn,
     rpc: settings.rpc,
     intel: settings.intel,
-    snapshot: loadSnapshot(io, settings),
+    snapshot: await loadSnapshot(io, settings),
     book,
     fetch: io.fetch,
   });
@@ -241,17 +248,45 @@ function emit(io: Io, settings: Settings, run: CheckRun, human: string): void {
   io.out(jsonify(checkDocument(run)) + "\n");
 }
 
-function loadSnapshot(io: Io, settings: Settings): CheckSnapshot | null {
-  if (settings.snapshot === null) return null;
-  const file = readSnapshot(io, settings.snapshot.path);
-  if (!file.ok) throw fileError(settings.snapshot.path, file.reason, MAX_SNAPSHOT_BYTES);
-  return {
-    data: file.data,
-    bytes: file.bytes,
-    pins: settings.snapshot.pins,
-    minVersion: settings.snapshot.minVersion,
-    maxAge: settings.snapshot.maxAge,
-  };
+async function loadSnapshot(io: Io, settings: Settings): Promise<CheckSnapshot | null> {
+  const snapshot = settings.snapshot;
+  if (snapshot === null) return null;
+  let data: string;
+  let bytes: number;
+  if (snapshot.path !== null) {
+    const file = readSnapshot(io, snapshot.path);
+    if (!file.ok) throw fileError(snapshot.path, file.reason, MAX_SNAPSHOT_BYTES);
+    data = file.data;
+    bytes = file.bytes;
+  } else if (snapshot.url !== null) {
+    const fetched = await fetchSnapshot(snapshot.url, io.fetch, settings.timeoutMs);
+    if (!fetched.ok) throw new CliError(EXIT.config, "snapshot_unreachable", T.snapshotUnreachable(fetchReason(fetched.reason, fetched.detail)));
+    data = fetched.data;
+    bytes = fetched.bytes;
+  } else {
+    return null;
+  }
+  return { data, bytes, pins: snapshot.pins, minVersion: snapshot.minVersion, maxAge: snapshot.maxAge };
+}
+
+/** Short, user-facing wording for each transport failure; the URL's origin never goes in the message. */
+function fetchReason(reason: FetchFailure, detail: string | undefined): string {
+  switch (reason) {
+    case "bad_url":
+      return "not a valid URL";
+    case "insecure":
+      return "not an https URL";
+    case "timeout":
+      return "timed out";
+    case "network":
+      return "network error";
+    case "http":
+      return `server answered ${detail ?? "with an error"}`;
+    case "too_large":
+      return `larger than ${MAX_SNAPSHOT_BYTES} bytes`;
+    case "decoding":
+      return "not UTF-8 text";
+  }
 }
 
 function networkNote(source: NetworkSource, inputSource: string): string | null {
@@ -306,7 +341,7 @@ function fileError(path: string, reason: ReadFailure, max: number): CliError {
   }
 }
 
-function readSettings(io: Io, values: Values): Settings {
+function readSettings(io: Io, values: Values, allowBarePins = false): Settings {
   const str = (k: string): string | undefined => (typeof values[k] === "string" ? (values[k] as string) : undefined);
   const usage = (code: string, message: string) => new CliError(EXIT.usage, code, message);
 
@@ -339,13 +374,22 @@ function readSettings(io: Io, values: Values): Settings {
 
   const pinValues = (values["pin"] as string[] | undefined) ?? [];
   const snapshotPath = str("snapshot");
+  const snapshotUrlFlag = str("snapshot-url");
   let snapshot: Settings["snapshot"] = null;
-  if (snapshotPath === undefined && pinValues.length > 0) throw usage("pin_without_snapshot", T.pinWithoutSnapshot);
-  if (snapshotPath !== undefined) {
+  const barePins = snapshotPath === undefined && snapshotUrlFlag === undefined && pinValues.length > 0;
+  if (barePins && !allowBarePins) throw usage("pin_without_snapshot", T.pinWithoutSnapshot);
+  if (snapshotPath !== undefined && snapshotUrlFlag !== undefined) throw usage("snapshot_and_url", T.snapshotUrlAndFile);
+  if (snapshotPath !== undefined || snapshotUrlFlag !== undefined || barePins) {
     if (pinValues.length === 0) throw usage("snapshot_without_pin", T.snapshotWithoutPin);
     const pins = parsePins(pinValues);
     if (!pins.ok) throw usage(pins.error, pins.error === "bad_pin" ? T.badPin(pins.value.slice(0, 64)) : T.duplicatePin(pins.value));
-    snapshot = { path: snapshotPath, pins: pins.pins, minVersion, maxAge };
+    let url: string | null = null;
+    if (snapshotUrlFlag !== undefined) {
+      const c = checkEndpoint(snapshotUrlFlag);
+      if (!c.ok) throw usage("bad_url", c.reason === "insecure" ? T.insecureUrl("--snapshot-url") : T.badUrl("--snapshot-url"));
+      url = c.url;
+    }
+    snapshot = { path: snapshotPath ?? null, url, pins: pins.pins, minVersion, maxAge };
   }
 
   const json = values["json"] === true;
@@ -555,6 +599,71 @@ async function allowances(io: Io, values: Values, positionals: string[]): Promis
   if (settings.json) io.out(jsonify(run.document) + "\n");
   else io.out(renderAllowances(run.document, settings.color ? COLOR : PLAIN));
   return run.exitCode;
+}
+
+// ---------------------------------------------------------------- snapshot
+
+/** `snapshot fetch`: download the published snapshot, verify it, and only then save it. */
+async function snapshot(io: Io, values: Values, positionals: string[]): Promise<number> {
+  const sub = positionals[0];
+  if (sub === undefined || sub === "help") return print(io, T.snapshotFetchUsage + "\n");
+  if (sub !== "fetch") throw new CliError(EXIT.usage, "unknown_command", T.snapshotUnknownSub(sub.slice(0, 32)));
+  const settings = readSettings(io, values, true);
+
+  const network = resolveNetwork(settings.networkFlag, null, io.env["SOROSENTINEL_NETWORK"]);
+  if (!network.ok) {
+    throw network.error === "unknown_name"
+      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
+      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
+  }
+  const name = networkName(network.passphrase);
+  if (name !== "public" && name !== "testnet") throw new CliError(EXIT.config, "snapshot_network", T.snapshotNetworks);
+  if (settings.snapshot === null) throw new CliError(EXIT.usage, "snapshot_without_pin", T.snapshotNeedsPin);
+  const pins = settings.snapshot;
+
+  const url = snapshotUrl(name);
+  const fetched = await fetchSnapshot(url, io.fetch, settings.timeoutMs);
+  if (!fetched.ok) throw new CliError(EXIT.config, "snapshot_unreachable", T.snapshotUnreachable(fetchReason(fetched.reason, fetched.detail)));
+
+  const check = checkSnapshot(fetched.data, {
+    pinnedKeys: pins.pins,
+    network: name,
+    asOf: settings.asOf,
+    maxAgeSeconds: pins.maxAge,
+    ...(pins.minVersion === undefined ? {} : { minVersion: pins.minVersion }),
+  });
+  if (!check.ok) {
+    throw new CliError(EXIT.config, "snapshot_rejected", T.snapshotRejected(SNAPSHOT_LABEL[check.reason], SNAPSHOT_HINT[check.reason] ?? null));
+  }
+
+  const out = typeof values["out"] === "string" ? values["out"] : `snapshot-${name}-latest.json`;
+  if (out === "-") {
+    io.out(fetched.data);
+  } else {
+    if (io.writeFile === undefined) throw new CliError(EXIT.config, "snapshot_write", T.snapshotNoWriter);
+    if (!io.writeFile(out, fetched.data)) throw new CliError(EXIT.config, "snapshot_write", T.fileUnreadable(out.replace(/[\p{Cc}\p{Cf}]/gu, "")));
+  }
+
+  if (settings.json) {
+    io.out(
+      jsonify({
+        schema: "sorosentinel.cli.snapshot/1",
+        exitCode: EXIT.noIssues,
+        network: name,
+        version: check.snapshot.version,
+        key_id: check.snapshot.key_id,
+        generated_at: check.snapshot.generated_at,
+        ruleset_version: check.snapshot.ruleset_version,
+        entries: check.snapshot.entries.length,
+        bytes: fetched.bytes,
+        url: fetched.url,
+        path: out === "-" ? null : out,
+      }) + "\n",
+    );
+  } else if (out !== "-") {
+    io.out(T.snapshotWrote(out, check.snapshot.version, check.snapshot.key_id) + "\n");
+  }
+  return EXIT.noIssues;
 }
 
 // ---------------------------------------------------------------- codes

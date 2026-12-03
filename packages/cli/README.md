@@ -19,6 +19,7 @@ sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel/scan:
 sorosentinel watch G… --rpc https://… --webhook https://…/events
 sorosentinel allowances G… --rpc https://… --intel https://…
 sorosentinel link -f tx.txt   # a web playground URL that repeats this check
+sorosentinel snapshot fetch --pin snapshot-2026=<G… or 64 hex>
 ```
 
 The npm package is built and tested in CI, but its first release is still
@@ -49,11 +50,11 @@ uses `eval`, if a bin has no shebang, or if the CLI's `VERSION` differs from
 | It never… | So |
 |---|---|
 | says "safe" | The best status is `No issues found`, always next to the list of what was not checked. A test lints every string the CLI can print against Intel's blocklist and the word "safe". |
-| sends anything by default | It is offline unless you pass `--rpc` or `--intel`. With `--rpc` it first asks the node which network it serves (`getNetwork`), and refuses to simulate on the wrong one. |
+| sends anything by default | It is offline unless you pass `--rpc`, `--intel` or `--snapshot-url`. With `--rpc` it first asks the node which network it serves (`getNetwork`), and refuses to simulate on the wrong one. |
 | accepts a secret key | Any `S…` seed in the input, including inside JSON or a SEP-7 link, stops processing. The key is never echoed. If it came from a command-line argument, the CLI also warns about shell history. |
 | shortens an address | Lookalike-address attacks rely on truncated addresses, so every address is printed in full. |
 | hides findings | It prints every finding, most severe first, with the operation number. A signer change buried at operation 49 of 50 is reported at operation 49. |
-| trusts an unpinned snapshot | `--snapshot` requires `--pin <id>=<key>`. Any rejection (stale, bad signature, rollback, wrong network…) is shown along with how to fix it. |
+| trusts an unpinned snapshot | `--snapshot` and `--snapshot-url` require `--pin <id>=<key>`. Any rejection (stale, bad signature, rollback, wrong network…) is shown along with how to fix it. |
 
 ## Lookalike addresses (`--known`)
 
@@ -82,6 +83,27 @@ The check runs locally and sends nothing. It says nothing about who controls
 an address. A book containing a secret key is refused without echoing the
 key, a bad line is reported by line number, and an empty book is shown as
 empty, never as a pass.
+
+## Downloading the snapshot (`snapshot fetch`)
+
+`sorosentinel snapshot fetch --pin <id>=<key>` downloads Intel's published
+snapshot for the network (public by default), verifies the Ed25519 signature
+against the key you pinned, checks it is fresh (`--max-age`, default 900 s) and
+not below `--min-version`, and only then saves it as
+`snapshot-<network>-latest.json` (`--out <path>`, or `-` for stdout). A file
+that fails any check is never written and the exit code is 5.
+
+`check --snapshot-url <https url> --pin <id>=<key>` does the download in the
+same run and hands the bytes to the same verification code. If the download
+fails (timeout, HTTP error, wrong size), `check` stops with exit 5 because you
+asked for the snapshot explicitly. If it downloads but does not verify or is
+stale, the result carries `snapshot: stale` (or the rejection reason),
+`NC-COUNTERPARTY-SIGNALS` and status `partial`: the snapshot is not used at all
+and the output says so.
+
+`--snapshot` (a local file) and `--snapshot-url` are alternatives; passing both
+is an error. The URL must be https, the response is capped at 40 MiB while it
+is read, and redirects must stay on https.
 
 ## Account audit (`audit`)
 
@@ -239,6 +261,5 @@ Network precedence: `--network`, then the input's own passphrase, then
 
 - The first npm release. The package builds and its install test passes; a
   maintainer publishes it with `npm publish` (see above).
-- Fetching the latest snapshot from a URL (only a local file is supported).
 - Prose for findings: findings show facts until Guard's wording templates are
   counsel-approved, as in the SDK's findings view.

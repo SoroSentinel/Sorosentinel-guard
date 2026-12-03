@@ -11,12 +11,15 @@ import {
 } from "@sorosentinel/guard-extension";
 
 import { P } from "./strings.ts";
+import { PLAYGROUND_SNAPSHOT, isConfigured, pinsFor, type PlaygroundSnapshot } from "./snapshot-config.ts";
 
 /**
  * The playground's one entry into Guard: the extension's `inspect`, which calls
- * the same `runCheck` as the CLI and the MCP server. Snapshot loading is off
- * (`online: false`, `permitted: false`, no URL), so the page makes no request
- * of any kind, and the result lists counterparty checks as not checked.
+ * the same `runCheck` as the CLI and the MCP server. Snapshot loading is off by
+ * default (`online: false`, `permitted: false`, no URL), so the page makes no
+ * request of any kind and the result lists counterparty checks as not checked.
+ * With the opt-in toggle on, and a published pin configured, the only request
+ * is the signed snapshot download that Guard verifies before use.
  */
 
 export type PlaygroundOutcome =
@@ -28,16 +31,33 @@ export interface PlaygroundRequest {
   readonly network: NetworkChoice;
   readonly bookText: string;
   readonly now: Date;
+  /** The "Use Intel's signed snapshot" toggle; ignored unless a pin is configured. */
+  readonly useSnapshot?: boolean;
+}
+
+export interface PlaygroundDeps {
+  /** Test seam; the page passes nothing and the global fetch is used. */
+  readonly fetch?: typeof fetch;
+  /** Test seam; the page uses PLAYGROUND_SNAPSHOT. */
+  readonly config?: PlaygroundSnapshot | null;
 }
 
 const NO_NETWORK: typeof fetch = () => Promise.reject(new Error("the playground makes no network requests"));
 
-export async function runPlayground(req: PlaygroundRequest): Promise<PlaygroundOutcome> {
-  const settings = { ...normalizeSettings(null), network: req.network };
+export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps = {}): Promise<PlaygroundOutcome> {
+  const config = deps.config === undefined ? PLAYGROUND_SNAPSHOT : deps.config;
+  const active = req.useSnapshot === true && isConfigured(config) ? config : null;
+  const settings = {
+    ...normalizeSettings(null),
+    network: req.network,
+    ...(active === null ? {} : { snapshotUrl: active.url, fetchSnapshot: true }),
+  };
   const book = req.bookText.trim() === "" ? null : parseBookText(req.bookText);
   const outcome = await inspect(
-    { text: req.text, settings, pins: {}, book, now: req.now },
-    { fetch: NO_NETWORK, online: false, permitted: false },
+    { text: req.text, settings, pins: active === null ? {} : pinsFor(active), book, now: req.now },
+    active === null
+      ? { fetch: NO_NETWORK, online: false, permitted: false }
+      : { fetch: deps.fetch ?? globalThis.fetch, online: true, permitted: true },
   );
   if (outcome.failure !== null || outcome.view === null) {
     const failure = outcome.failure ?? { code: "unexpected", message: "", note: null };

@@ -95,6 +95,8 @@ export const SNAPSHOT_HINT: Partial<Record<SnapshotStatus, string>> = {
 
 const COMMANDS_HELP = `Commands
   check [input]   Check a transaction before you sign it (the default command)
+  snapshot fetch  Download Intel's signed snapshot and verify it against a
+                  key you pin (saved as snapshot-<network>-latest.json)
   audit <G...>    Report how an account can be authorized today
   contract <C...> Scan a deployed contract's WASM with the pinned scanner
   watch <G...>    Emit a JSON event whenever an account changes
@@ -127,9 +129,12 @@ Options
       --intel <url>       Intel API endpoint (https), asked only about
                           entity keys. Env: SOROSENTINEL_INTEL_URL
       --snapshot <file>   Signed Intel snapshot, checked offline
+      --snapshot-url <u>  Download the signed snapshot from this https URL
+                          instead (verify with --pin; default URL is Intel's)
       --pin <id>=<key>    Snapshot public key (G... or 64 hex); repeatable
       --min-version <n>   Refuse snapshots older than this version
       --max-age <sec>     Snapshot maximum age (default 900)
+      --out <path>        "snapshot fetch": where to save it ("-" for stdout)
       --known <file>      Your address book: one address per line, optional
                           label after it. Flags lookalike addresses.
                           Env: SOROSENTINEL_KNOWN
@@ -156,8 +161,8 @@ Exit codes
   0 no issues found   1 findings   2 usage or input error
   3 partial           4 unanalyzable   5 configuration error
 
-Nothing is sent anywhere unless you pass --rpc or --intel. SoroSentinel
-never needs your secret key.`,
+Nothing is sent anywhere unless you pass --rpc, --intel or --snapshot-url.
+SoroSentinel never needs your secret key.`,
 
   welcome: `sorosentinel: see what a Stellar transaction does before you sign it
 
@@ -227,6 +232,19 @@ Run "sorosentinel help" for every option.`,
   duplicatePin: (id: string) => `--pin names key id "${id}" twice.`,
   insecureUrl: (flag: string) => `${flag} must be an https URL (http is allowed only for localhost).`,
   badUrl: (flag: string) => `${flag} is not a valid URL.`,
+  snapshotUrlAndFile: "Pass --snapshot or --snapshot-url, not both.",
+  snapshotFetchUsage: 'Usage: sorosentinel snapshot fetch --pin <id>=<key> [--network public] [--out <path>]',
+  snapshotUnknownSub: (sub: string) =>
+    `Unknown "snapshot" subcommand "${sub}". The only one is "fetch". Run "sorosentinel help".`,
+  snapshotNeedsPin:
+    "Pinning a key is required: without one the downloaded file cannot be verified, so it would not be trustworthy. Add --pin <id>=<key>.",
+  snapshotNetworks: "Signed snapshots are published for public and testnet only.",
+  snapshotUnreachable: (reason: string) =>
+    `Could not download the signed snapshot (${reason}). Nothing was analyzed with it; check the URL and the connection.`,
+  snapshotRejected: (label: string, hint: string | null) => `The downloaded snapshot was not used: ${label}.${hint === null ? "" : ` ${hint}`}`,
+  snapshotWrote: (path: string, version: number, keyId: string) =>
+    `Saved ${path}: version ${version}, key ${keyId}, signature verified against your pinned key.`,
+  snapshotNoWriter: "This build cannot write files; pass --out - to print the snapshot instead.",
 
   // Address book (--known).
   bookSecret: (path: string) =>
@@ -263,7 +281,7 @@ Run "sorosentinel help" for every option.`,
   authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
 } as const;
 
-export const COMMANDS = ["check", "audit", "contract", "watch", "allowances", "link", "codes", "help", "version"] as const;
+export const COMMANDS = ["check", "snapshot", "audit", "contract", "watch", "allowances", "link", "codes", "help", "version"] as const;
 
 /** `sorosentinel link` output. */
 export const LINK = {
