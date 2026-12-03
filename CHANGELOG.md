@@ -4,6 +4,7 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- CI: `cli-release` workflow. Pushing a `cli-v<version>` tag that matches `packages/cli/package.json` runs `make verify` and `make package-check`, then publishes `sorosentinel.tgz` with its SHA-256 on a GitHub release. No new action: it uses the runner's `gh`.
 - The `sorosentinel` package is released as `sorosentinel.tgz` on GitHub releases (`cli-v0.1.0`) and installs with `npm install -g https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz`; the READMEs now say so instead of "npm release pending".
 - Fixed: the README embedded the playground clip twice with two different lengths; it now appears once, under "Try it". `packages/playground/dist/` is no longer tracked (it was already in `.gitignore`; the Pages workflow builds it).
 - `sorosentinel link`: prints a web playground URL that repeats a check, with the transaction in the URL fragment. JSON is reduced to its envelope, custom network passphrases are refused, and everything `check` refuses is refused the same way. `checkUrl()` is exported from the workspace package (not from the npm package, which ships only the binaries). Includes a "Check in SoroSentinel" badge (`media/check-in-sorosentinel.svg`) and snippets in the playground README.
