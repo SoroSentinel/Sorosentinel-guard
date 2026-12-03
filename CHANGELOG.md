@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- `make replay … ANALYZE_AS_OF=<time>` (`replay.ts --analyze --as-of`): runs the full offline `analyze()` over a replay file and reports statuses, transactions per finding code and per not-checked code, and latency percentiles. Aggregate counts only; no address, hash or envelope is printed.
+
 - Web playground (`packages/playground`, `make playground`), deployed to GitHub Pages: paste a transaction, SEP-7 link or JSON and see effects, findings and not-checked codes, with eleven examples taken from the test fixtures. It reuses the extension's `inspect()` and renderer (now shared in `packages/extension/src/browser/render.ts`), runs entirely in the browser with `connect-src 'none'`, refuses secret keys without echoing them, and puts only envelopes into share links (in the URL fragment).
 
 - npm package `sorosentinel` (`make package`): bundles the CLI, the MCP server (`sorosentinel-mcp`) and guard-core into plain ESM with `rolldown`, depending only on the pinned `@stellar/stellar-sdk`, so `npx sorosentinel check` works once published. `make package-check` (also in CI) installs the packed tarball in an empty folder and runs both binaries.

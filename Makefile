@@ -44,8 +44,8 @@ fixtures-check: gen
 # Experiment E2: make replay FILE=txs.jsonl [MAX_RATE=0.02]. Prints aggregates only.
 MAX_RATE ?= 0.02
 replay:
-	@test -n "$(FILE)" || { echo "usage: make replay FILE=<txs.jsonl> [MAX_RATE=0.02]"; exit 2; }
-	cd packages/core && node scripts/replay.ts "$(abspath $(FILE))" --max-unanalyzable-rate $(MAX_RATE)
+	@test -n "$(FILE)" || { echo "usage: make replay FILE=<txs.jsonl> [MAX_RATE=0.02] [ANALYZE_AS_OF=<ISO time>]"; exit 2; }
+	cd packages/core && node scripts/replay.ts "$(abspath $(FILE))" --max-unanalyzable-rate $(MAX_RATE) $(if $(ANALYZE_AS_OF),--analyze --as-of $(ANALYZE_AS_OF))
 
 # PRD §7 latency: make bench [N=200] [RPC=https://endpoint]. The RPC path is opt-in
 # because it egresses to the endpoint; without it only the local path is measured.
