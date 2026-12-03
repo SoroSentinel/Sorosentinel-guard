@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@stellar/stellar-sdk": "17.4.0",
-    "rolldown": "1.2.13",
+    "rolldown": "1.3.3",
     "typescript": "7.0.2",
     "vitest": "5.1.1"
   }
