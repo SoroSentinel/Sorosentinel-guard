@@ -51,9 +51,14 @@ interface Summary {
 
 type NetworkLabel = "testnet" | "public" | "unknown";
 
+const PASSPHRASES: Record<Exclude<NetworkLabel, "unknown">, string> = {
+  testnet: "Test SDF Network ; September 2015",
+  public: "Public Global Stellar Network ; September 2015",
+};
+
 export function networkLabel(passphrase: string): NetworkLabel {
-  if (passphrase === "Test SDF Network ; September 2015") return "testnet";
-  if (passphrase === "Public Global Stellar Network ; September 2015") return "public";
+  if (passphrase === PASSPHRASES.testnet) return "testnet";
+  if (passphrase === PASSPHRASES.public) return "public";
   return "unknown";
 }
 
@@ -148,11 +153,15 @@ async function main(argv: readonly string[]): Promise<void> {
   const { passphrase } = await server.getNetwork();
   // Checked, not printed: a sample from a network this repo does not know is
   // not an E2 sample, and the passphrase must not reach stdout either way.
-  if (networkLabel(passphrase) === "unknown") {
+  const label = networkLabel(passphrase);
+  if (label === "unknown") {
     console.error("export-rpc-txs: endpoint reports a network this repo does not recognise; refusing to export");
     process.exitCode = 2;
     return;
   }
+  // Export the canonical constant for the validated network, not the string the
+  // endpoint returned.
+  const exportedPassphrase = PASSPHRASES[label];
   const latest = (await server.getLatestLedger()).sequence;
   const start = opts.fromLedger ?? Math.max(1, latest - opts.ledgers);
 
@@ -184,7 +193,7 @@ async function main(argv: readonly string[]): Promise<void> {
         stopped = "max_bytes";
         break;
       }
-      fetched.push({ hash: tx.txHash, envelope_xdr: xdr, ledger: tx.ledger, network_passphrase: passphrase });
+      fetched.push({ hash: tx.txHash, envelope_xdr: xdr, ledger: tx.ledger, network_passphrase: exportedPassphrase });
       fetchedBytes += xdr.length;
     }
     if (res.cursor === "") {
