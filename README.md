@@ -60,6 +60,29 @@ make verify
 | `make bench RPC=https://…` | Also measure the end-to-end path with RPC simulation; sends invocation envelopes to that endpoint |
 | `node packages/core/scripts/export-rpc-txs.ts --url …` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`) |
 
+## Use it from an AI agent (MCP)
+
+`packages/mcp` is a stdio MCP server (`sorosentinel-mcp`) that exposes the CLI's check to an agent. It speaks newline-delimited JSON-RPC 2.0 with the MCP initialize handshake (2025-11-25 and earlier) and has no dependencies beyond the workspace.
+
+| Tool | Input | Returns |
+|---|---|---|
+| `check_transaction` | `xdr` or `sep7_uri`, optional `network`, `known_addresses`, `as_of` | The same document as `sorosentinel check --json` |
+| `check_auth_entry` | `xdr`, optional `network`, `as_of` | The same document, analyzed as one authorization entry |
+| `explain_codes` | none | The same document as `sorosentinel codes --json` |
+
+```json
+{
+  "mcpServers": {
+    "sorosentinel-guard": {
+      "command": "node",
+      "args": ["/path/to/Sorosentinel-guard/packages/mcp/src/bin.ts"]
+    }
+  }
+}
+```
+
+Add `"--rpc", "https://…"` or `"--intel", "https://…"` to `args` only if the agent should simulate invocations or ask Intel's API. Without them nothing is sent anywhere. The server refuses Stellar secret keys wherever they appear in the arguments and never echoes them; tool descriptions tell the agent not to sign when the status is `partial` or `unanalyzable`. A bad startup flag exits 5; one JSON-RPC request per line, one reply per line.
+
 ## Wallet integrator guide
 
 A step-by-step path from a fresh clone to a signing prompt. Every command and every output below was run on 2026-10-29 against Node 26 (CI runs Node 24) with `main` at commit `1e894b1`, following this text with nothing but the repository checked out.
@@ -245,6 +268,7 @@ You do not have to build the display yourself. `renderFindings(result, { doc, st
 | `packages/core/src/decode/` | Envelope, operation and authorization-entry decoder |
 | `packages/core/scripts/` | Fixture generator, replay harness, latency benchmark |
 | `packages/adapter-reference/` | Reference SEP-43 wallet wrapper: analyze, review, then sign |
+| `packages/mcp/` | Stdio MCP server: `check_transaction`, `check_auth_entry`, `explain_codes` |
 | `fixtures/tx/` | Generated benign and hostile transaction fixtures |
 | `fixtures/auth_entry/` | Generated benign and hostile authorization-entry fixtures |
 | `examples/analyze-transaction/` | Reference host for the four statuses |

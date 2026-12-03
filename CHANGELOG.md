@@ -4,6 +4,20 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- CLI `allowances <G…> --rpc <https url>`: lists an account's SEP-41 allowances from Intel's `GET /v1/allowances/{account}` index, then re-checks each row live by simulating the token's `allowance(from, spender)`; the live reply wins. Expired rows are shown as expired, a non-answering token is `unanalyzable`, a failed simulation keeps the indexed value as `not_verified`, and an unreachable index falls back to RPC events for about 7 days with `NC-OLDER-HISTORY` and exit 3. `--build-revoke C…:G…` builds an unsigned `approve(from, spender, 0, current_ledger)` envelope; it is never signed or submitted. `--json` prints `sorosentinel.cli.allowances/1`.
+
+- CLI `watch <G…> --rpc <https url>`: polls an account's ledger entry (60 s default, 15 s minimum) and prints one JSON event line per signer, threshold, flag, home-domain or requested-trustline change, with a local baseline so restarts do not repeat alerts. Emits `watch_degraded`/`watch_recovered`, reports `history_gap` beyond RPC's retention window, keeps watching when the entry is gone, POSTs events to an https `--webhook` with retries without blocking polling, and runs `--exec` with the event on stdin and no arguments. Corrupt or mismatched state is refused (exit 5); SIGINT flushes and exits 0.
+
+- CLI `contract <C…> --rpc <https url> --scanner <path|docker:image>`: reads a deployed contract's instance and code from Stellar RPC, verifies the WASM hash, and runs the pinned Scan binary over stdin (`docker:` images run with `--network none --read-only`). Prints Scan's static indicators and not-checked codes, or `--json` as `sorosentinel.cli.contract/1`. The WASM is never executed; a Stellar Asset Contract is reported as such; code above Scan's 1 MiB cap, missing entries and invalid scanner output are `unanalyzable`; a scanner timeout is `partial`; `--scanner-sha256` pins a local binary.
+
+- CLI `audit <G…> --rpc <https url>`: reads an account's ledger entry from Stellar RPC and reports thresholds, signers (ed25519, pre-auth tx, hash(x), signed payload), authorization flags, home domain (sanitized), sponsorship, and lookalike signers against `--known`. Observations are structured facts about control, never a judgment. Trustlines are reported as not enumerated (`NC-TRUSTLINES`) unless `--asset CODE:ISSUER` reads them; `--json` prints `sorosentinel.cli.audit/1`. Refuses `S…` seeds without echoing them.
+
+- MCP server (`packages/mcp`, `sorosentinel-mcp`): stdio JSON-RPC exposing `check_transaction`, `check_auth_entry` and `explain_codes` over the CLI's analysis path, with no dependency beyond the workspace. Offline unless started with `--rpc`/`--intel`; refuses secret keys without echoing them.
+
+- CLI `--known <file>` (or `SOROSENTINEL_KNOWN`): compares every address in a transaction with your address book and flags lookalikes that share an entry's first and last characters (address poisoning). Exits 1 on a lookalike.
+
+- `sorosentinel` CLI (`packages/cli`): `check` analyzes a base64 envelope, an authorization entry, a SEP-7 `tx` link or JSON, and prints effects, findings and not-checked codes, or `--json`. It refuses secret keys without echoing them, explains addresses, hashes and other XDR types pasted by mistake, checks that `--rpc` serves the transaction's network before sending anything, and has distinct exit codes for findings, partial, unanalyzable, input and configuration errors. `codes` lists every finding and not-checked code.
+
 - Code of conduct and changelog.
 - README and CONTRIBUTING: removed dead community links.
 
