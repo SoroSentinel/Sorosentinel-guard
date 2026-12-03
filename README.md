@@ -88,11 +88,12 @@ make verify
 | `make playground` | Build the web playground into `packages/playground/dist` |
 | `make package` | Build the publishable `sorosentinel` npm package into `packages/cli/dist` |
 | `make package-check` | Pack that package, install it in an empty folder, and run its commands (needs the network once) |
-| `make gen` | Regenerate `fixtures/tx` (never edit fixtures by hand) |
-| `make replay FILE=txs.jsonl` | Decode a file of transactions and print aggregate stats |
+| `make gen` | Regenerate `fixtures/` (transactions and the replay sample; never edit fixtures by hand) |
+| `make replay FILE=txs.jsonl` | Decode and analyze a file of transactions and print aggregate stats: unanalyzable count and reasons, findings per code, p50/p95 `analyze` latency, ledger range and SDK version |
+| `make replay-smoke` | Run the committed 200-transaction offline sample (`fixtures/replay/smoke-200.jsonl`); fails above the PRD's 2% unanalyzable rate. Also a CI job |
 | `make bench` | Measure `analyze` latency against the PRD §7 targets, local path only |
 | `make bench RPC=https://…` | Also measure the full path with RPC simulation; this sends invocation envelopes to that endpoint |
-| `node packages/core/scripts/export-rpc-txs.ts --url …` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`) |
+| `node packages/core/scripts/export-rpc-txs.ts --url … [--seed N]` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`); a fixed ledger window plus `--seed` reproduces the same sample |
 
 ## Use it from an AI agent (MCP)
 
