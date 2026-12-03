@@ -59,7 +59,6 @@ make verify
 | `make bench` | Measure `analyze` latency against the PRD §7 targets (local path only, no network) |
 | `make bench RPC=https://…` | Also measure the end-to-end path with RPC simulation; sends invocation envelopes to that endpoint |
 | `node packages/core/scripts/export-rpc-txs.ts --url …` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`) |
-| `pbpaste \| node packages/cli/src/bin.ts check` | Check a transaction from the terminal: XDR, a SEP-7 link or JSON. See [packages/cli](packages/cli/README.md) |
 
 ## Wallet integrator guide
 
@@ -164,7 +163,11 @@ const ctx: AnalyzeContext = {
 | `asOf` | Caller-supplied reference time. Required for a snapshot to be consulted at all: without it `snapshotStatus` is `no_as_of` and counterparties go unchecked. |
 | `snapshot.pinnedKeys` | Map of key id → 32 raw public key bytes, pinned in **your** build. A snapshot whose `key_id` is not in the map is not used. Guard verifies the Ed25519 signature itself; it never trusts an unsigned snapshot. |
 | `snapshot.maxAgeSeconds` | Optional; defaults to 900 (15 minutes). Past it, `snapshotStatus: "stale"` — surface that as "protection data stale", not as silence. |
-| `snapshot.minVersion` | Optional; persisted from the last good snapshot to prevent rollback. A snapshot whose version is lower is rejected as `rollback`. |
+| `snapshot.data` | The snapshot as fetched. **Pass the raw bytes (`Uint8Array`) or the response text**: Guard then refuses anything over `maxBytes` before parsing it. An already-parsed object skips the byte cap; only the 1,000,000-entry cap applies. |
+| `snapshot.minVersion` | Optional; persisted from the last good snapshot to prevent rollback. Store `result.snapshotVersion` (present when `snapshotStatus` is `verified`) and pass it back here; a lower version is rejected as `rollback`. Anything other than a positive integer is `invalid_options`, never a silently disabled check. |
+| `snapshot.maxBytes` | Optional; defaults to 40 MiB (`MAX_SNAPSHOT_BYTES`). |
+| `snapshot.declaredLength` | Optional; the response's `Content-Length`, when you parse the JSON yourself. Over `maxBytes`, the snapshot is refused without being read. |
+| `snapshot.revokedKeyIds` | Optional; key ids to refuse even though they are pinned (`revoked_key`). This is your own configuration, like `pinnedKeys`: it takes effect when you ship it. Intel does not yet publish a signed revocation list. |
 | `rpc.url` | The endpoint `analyzeAsync` contacts for simulation and SEP-29 lookups. HTTPS enforced (plain HTTP permitted for loopback only). Nothing else receives data. |
 | `intel.url` | Optional. Intel's read API, used by `analyzeAsync` **only** when no snapshot settled the counterparties — a fresh snapshot that named every entity is the answer, and nothing is sent. HTTPS is enforced here too, and more strictly: a snapshot carries a signature, an API reply does not, so transport integrity is the only thing that says the answer came from Intel. Guard sends one `POST /v1/entities:batchGet` with the network, type and key of each counterparty (100 at most) and nothing else. Any timeout, HTTP error or unexpected reply leaves `NC-COUNTERPARTY-SIGNALS`: the fallback can only add findings, never remove the gap. |
 | `intel.timeoutMs` | Same transport rules as `rpc`: default 10 s, refused above 60 s rather than truncated. |
@@ -242,7 +245,6 @@ You do not have to build the display yourself. `renderFindings(result, { doc, st
 | `packages/core/src/decode/` | Envelope, operation and authorization-entry decoder |
 | `packages/core/scripts/` | Fixture generator, replay harness, latency benchmark |
 | `packages/adapter-reference/` | Reference SEP-43 wallet wrapper: analyze, review, then sign |
-| `packages/cli/` | `sorosentinel check`: the same analysis from a terminal, for anyone holding a transaction |
 | `fixtures/tx/` | Generated benign and hostile transaction fixtures |
 | `fixtures/auth_entry/` | Generated benign and hostile authorization-entry fixtures |
 | `examples/analyze-transaction/` | Reference host for the four statuses |
