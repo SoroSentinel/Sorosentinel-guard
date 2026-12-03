@@ -10,49 +10,62 @@
 ![Stellar](https://img.shields.io/badge/Stellar-Soroban-black)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Guard is a TypeScript SDK that a wallet calls just before a user signs. It decodes the exact transaction bytes being signed, works out what each operation does to each account (balances, signers, trustlines, contract authorizations), checks counterparties against SoroSentinel's signed snapshot, or Intel's API when no snapshot settled them, and returns findings ordered by severity. It never sees private keys and never reports a transaction as "safe": the best result is "no issues found" plus a list of what was not checked.
+Guard shows what a Stellar transaction will do before anyone signs it. It decodes the exact bytes being signed and works out what each operation does to each account: balances, signers, trustlines and contract authorizations. It checks counterparties against SoroSentinel's signed snapshot (or Intel's API, if the snapshot didn't settle them) and lists findings, most severe first.
 
-Part of **SoroSentinel**, security tooling for the Stellar ecosystem. It advises; it never controls the network and never touches private keys.
+Guard never sees a private key and never calls a transaction "safe". The best result it gives is "no issues found", always next to a list of what was not checked.
 
-## Try it now
+It is part of **SoroSentinel**, security tooling for the Stellar ecosystem. SoroSentinel advises. It does not control the network.
 
-| Without installing | From a terminal | For an AI assistant |
-|---|---|---|
-| **[Open the playground](https://sorosentinel.github.io/Sorosentinel-guard/)**: paste a transaction or pick an example (a signer change hidden after 49 payments, a lookalike address, a secret key pasted by mistake). It runs entirely in your browser and uploads nothing. | `npx sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)): also `audit`, `contract`, `allowances`, `watch`. | `npx -p sorosentinel sorosentinel-mcp`: the same checks as MCP tools. |
+## Try it
+
+| Where | How |
+|---|---|
+| In a browser | **[Open the playground](https://sorosentinel.github.io/Sorosentinel-guard/)**. Paste a transaction, or pick an example: a signer change hidden after 49 payments, a lookalike address, a secret key pasted by mistake. Everything runs in your browser and nothing is uploaded. |
+| In a terminal | `npx sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)). The CLI also has `audit`, `contract`, `allowances` and `watch`. The package builds and passes its install test in CI; the first npm release is pending, so until then run it from a clone with `node packages/cli/src/bin.ts`. |
+| From an AI assistant | `npx -p sorosentinel sorosentinel-mcp` runs the same checks as MCP tools ([below](#use-it-from-an-ai-agent-mcp)). |
+| In a wallet | Call `analyze()` before the signing prompt ([integrator guide](#wallet-integrator-guide)). |
+| As a browser extension | Load `packages/extension` unpacked ([extension docs](packages/extension/README.md)). |
 
 ## Watch it work
 
 [![A 23-second film: the word "safe" struck through, then a decoded transaction's findings panel, then the terms on Guard's own blocklist struck through one by one](media/sorosentinel-guard.jpg)](media/sorosentinel-guard.mp4)
 
-No real account, contract or transaction appears in it; the address and amounts are demo values. The card it shows is what `analyze()` returns — a Critical and a High finding in severity order, the worst-case balance effect per account, and the list of what was not checked. The struck-through word in the first beat is the one Guard is not allowed to output; its best possible result is `no_issues_found`.
+The film uses demo values, not a real account, contract or transaction. The card is what `analyze()` returns: a Critical and a High finding in severity order, the worst-case balance change for each account, and the list of what was not checked. The word struck through at the start is the one Guard may never output.
 
 Music: ["Business Moves Vol. 12"](https://www.ende.app) by Sascha Ende, used under CC BY 4.0.
-
-## Community
-
-Questions and coordination: [Issues](https://github.com/SoroSentinel/Sorosentinel-guard/issues). Live documentation: [Documentation site](https://sorosentinel.github.io/Sorosentinel-intel/).
 
 ## How the pieces fit
 
 | Repo | Language | Role |
 |---|---|---|
-| [Sorosentinel-intel](https://github.com/SoroSentinel/Sorosentinel-intel) | Go | Evidence, detectors, signals, API, signed snapshot, shared schemas |
-| [Sorosentinel-guard](https://github.com/SoroSentinel/Sorosentinel-guard) | TypeScript | Pre-signing transaction analysis SDK for wallets |
-| [Sorosentinel-scan](https://github.com/SoroSentinel/Sorosentinel-scan) | Rust | Static triage of deployed Soroban WASM |
+| [Sorosentinel-intel](https://github.com/SoroSentinel/Sorosentinel-intel) | Go | Evidence, detectors, signals, API, signed snapshot, allowance history, `stellar.toml` linter, shared schemas |
+| [Sorosentinel-guard](https://github.com/SoroSentinel/Sorosentinel-guard) | TypeScript | This repo: the SDK, CLI, MCP server, browser extension and web playground |
+| [Sorosentinel-scan](https://github.com/SoroSentinel/Sorosentinel-scan) | Rust | Static triage of deployed Soroban WASM, plus a GitHub Action with SARIF output |
 
-Data flows Scan → Intel → signed snapshot/API → Guard. The repos only talk through versioned schemas owned by Intel.
+Data flows from Scan to Intel, then through the signed snapshot or API to Guard. The repos only talk through versioned schemas, and Intel owns those schemas.
 
 ## Status
 
-Phase 1 complete in code. `analyze()` / `analyzeAsync()` decode exactly the signed bytes, derive per-account balance and account effects (worst case first), simulate Soroban calls through a caller-supplied RPC endpoint, verify Intel's signed snapshot and look up counterparties — or ask Intel's read API when no snapshot settled them — and report findings: G-ACCOUNT-CONTROL, G-SIGNER-ADDED, G-NO-EXPIRY, G-NETWORK-UNKNOWN, G-MEMO-REQUIRED, G-DEST-FLAGGED, G-TRUST-FLAGGED, G-CONTRACT-FLAGGED. Findings carry facts only until their wording is counsel-approved. Experiment E2 has run over 12,000 real mainnet transactions and 12,000 testnet ones: all decoded, none `unanalyzable`. Not yet: the Protocol 30 SDK upgrade, and E2's benign-warning rate, which needs the labeled corpus.
+Phase 1 is complete in code.
 
-## Browser extension
+- `analyze()` and `analyzeAsync()` decode exactly the signed bytes and work out balance and account changes per account, worst case first.
+- `analyzeAsync()` also simulates Soroban calls through an RPC endpoint you supply.
+- Both verify Intel's signed snapshot and look up counterparties in it. When the snapshot doesn't settle a counterparty, `analyzeAsync()` can ask Intel's read API.
+- Findings: `G-ACCOUNT-CONTROL`, `G-SIGNER-ADDED`, `G-NO-EXPIRY`, `G-NETWORK-UNKNOWN`, `G-MEMO-REQUIRED`, `G-DEST-FLAGGED`, `G-TRUST-FLAGGED`, `G-CONTRACT-FLAGGED`. They carry facts only, until their wording is approved by counsel.
+- Protocol 30: done, on `@stellar/stellar-sdk` 17.4.0.
 
-`packages/extension` is a Manifest V3 companion that **inspects, never intercepts**. Paste a transaction, a `web+stellar:tx` link or JSON with an `xdr` field — or right-click one — and it shows the same analysis as the CLI through Guard. It never signs or submits, asks for no host permission by default, sends no telemetry, and refuses `S…` seeds without echoing them. The address book stays in `chrome.storage.local`; the only optional egress is a signed snapshot from an https host you allow, and a stale or unverifiable snapshot reads as "protection data stale", never as safety. Build it with `make extension` and load `packages/extension/dist` unpacked; see [packages/extension/README.md](packages/extension/README.md) for the permission model and every input/error state.
+Experiment E2 ran over 12,000 mainnet and 12,000 testnet transactions. All of them decoded, and none came back `unanalyzable`. E2's benign-warning rate is still to come, because it needs the labelled corpus.
+
+On top of the SDK, this repo now ships:
+
+- **The `sorosentinel` CLI.** It has `check`, `audit`, `contract`, `watch`, `allowances` and `codes`, plus lookalike-address detection against your own address book.
+- **An MCP server** for AI assistants.
+- **A Manifest V3 browser extension.**
+- **A web playground.**
 
 ## Quick start
 
-Prerequisites: Node.js 22.12+ and pnpm 10.34.7 (`corepack enable pnpm` installs the pinned, hash-checked version).
+You need Node.js 22.12 or later and pnpm 10.34.7 (`corepack enable pnpm` installs the pinned version and checks its hash).
 
 ```bash
 git clone https://github.com/SoroSentinel/Sorosentinel-guard.git
@@ -63,23 +76,26 @@ make verify
 
 | Command | What it does |
 |---|---|
-| `make verify` | Strict typecheck, tests, fixtures-up-to-date check, extension build and tests |
-| `make test` | Vitest |
-| `make extension` | Typecheck, bundle and test the browser extension (`packages/extension/dist`) |
+| `make verify` | Strict typecheck, tests, fixture check, and the extension's build and tests |
+| `make test` | Vitest across all packages |
+| `make extension` | Typecheck, bundle and test the browser extension into `packages/extension/dist` |
+| `make playground` | Build the web playground into `packages/playground/dist` |
+| `make package` | Build the publishable `sorosentinel` npm package into `packages/cli/dist` |
+| `make package-check` | Pack that package, install it in an empty folder, and run its commands (needs the network once) |
 | `make gen` | Regenerate `fixtures/tx` (never edit fixtures by hand) |
 | `make replay FILE=txs.jsonl` | Decode a file of transactions and print aggregate stats |
-| `make bench` | Measure `analyze` latency against the PRD §7 targets (local path only, no network) |
-| `make bench RPC=https://…` | Also measure the end-to-end path with RPC simulation; sends invocation envelopes to that endpoint |
+| `make bench` | Measure `analyze` latency against the PRD §7 targets, local path only |
+| `make bench RPC=https://…` | Also measure the full path with RPC simulation; this sends invocation envelopes to that endpoint |
 | `node packages/core/scripts/export-rpc-txs.ts --url …` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`) |
 
 ## Use it from an AI agent (MCP)
 
-`packages/mcp` is a stdio MCP server (`sorosentinel-mcp`) that exposes the CLI's check to an agent. It speaks newline-delimited JSON-RPC 2.0 with the MCP initialize handshake (2025-11-25 and earlier) and has no dependencies beyond the workspace.
+`packages/mcp` is a stdio MCP server, `sorosentinel-mcp`, that gives an agent the CLI's checks. It speaks newline-delimited JSON-RPC 2.0 with the MCP initialize handshake (protocol 2025-11-25 and earlier), and it depends on nothing outside the workspace.
 
 | Tool | Input | Returns |
 |---|---|---|
 | `check_transaction` | `xdr` or `sep7_uri`, optional `network`, `known_addresses`, `as_of` | The same document as `sorosentinel check --json` |
-| `check_auth_entry` | `xdr`, optional `network`, `as_of` | The same document, analyzed as one authorization entry |
+| `check_auth_entry` | `xdr`, optional `network`, `as_of` | The same document, for one authorization entry |
 | `explain_codes` | none | The same document as `sorosentinel codes --json` |
 
 ```json
@@ -93,28 +109,30 @@ make verify
 }
 ```
 
-Add `"--rpc", "https://…"` or `"--intel", "https://…"` to `args` only if the agent should simulate invocations or ask Intel's API. Without them nothing is sent anywhere. The server refuses Stellar secret keys wherever they appear in the arguments and never echoes them; tool descriptions tell the agent not to sign when the status is `partial` or `unanalyzable`. A bad startup flag exits 5; one JSON-RPC request per line, one reply per line.
+After the npm release, the command can be `npx` with args `["-p", "sorosentinel", "sorosentinel-mcp"]`.
+
+Add `"--rpc", "https://…"` or `"--intel", "https://…"` to `args` only if the agent should simulate invocations or ask Intel's API; without them the server sends nothing anywhere. It refuses Stellar secret keys wherever they appear in the arguments and never echoes them. Its tool descriptions tell the agent not to sign when the status is `partial` or `unanalyzable`. A bad startup flag exits with code 5. Each request is one line, and so is each reply.
 
 ## Wallet integrator guide
 
-A step-by-step path from a fresh clone to a signing prompt. Every command and every output below was run on 2026-10-29 against Node 26 (CI runs Node 24) with `main` at commit `1e894b1`, following this text with nothing but the repository checked out.
+This takes you from a fresh clone to a signing prompt. Every command and output below was run on 2026-10-29 on Node 26 (CI uses Node 24), with `main` at commit `1e894b1`, starting from nothing but the checked-out repository.
 
 ### What Guard never does
 
-Worth stating before the setup steps, because a wallet's threat model depends on it.
+A wallet's threat model depends on these, so they come first.
 
-| Guard never… | Which means |
+| Guard never… | So |
 |---|---|
-| touches a private key | It accepts an envelope — usually unsigned — and returns a struct. It does not sign, submit, or block anything. The decision stays with the user. |
-| phones home | `analyze()` makes **no** network calls at all. `analyzeAsync()` calls only the endpoints *you* configure: the RPC endpoint, and Intel's API if you set `intel`. There is no telemetry, no analytics, no default endpoint baked in. |
-| says "safe" | The best status is `no_issues_found`, always alongside `notChecked`: what was not examined is part of the answer. |
-| truncates findings | All findings, most severe first. A host that shows the top three has thrown away the guarantee. |
-| reads the clock | `asOf` comes from the caller, so the same `(input, asOf, ruleset)` gives the same result. Omit it and time-relative checks are skipped, not guessed. |
-| sends your transaction anywhere | Counterparty checks run against a snapshot file you already downloaded. Nothing leaves the device unless you configure `rpc` or `intel`, and even `intel` sends only the entity keys it is asking about — never the transaction, its XDR or its hash. |
+| touches a private key | It takes an envelope, usually unsigned, and returns a struct. It does not sign, submit or block anything. The user decides. |
+| phones home | `analyze()` makes **no** network calls. `analyzeAsync()` calls only the endpoints *you* configure: the RPC endpoint, and Intel's API if you set `intel`. There is no telemetry, no analytics and no built-in endpoint. |
+| says "safe" | The best status is `no_issues_found`, and it always comes with `notChecked`. What wasn't examined is part of the answer. |
+| truncates findings | You get every finding, most severe first. A host that shows only the top three has thrown that guarantee away. |
+| reads the clock | The caller passes `asOf`, so the same input, `asOf` and ruleset give the same result. Leave `asOf` out and time-based checks are skipped. |
+| sends your transaction anywhere | Counterparty checks run against a snapshot file you already downloaded. Nothing leaves the device unless you configure `rpc` or `intel`, and `intel` receives only the entity keys it is asked about: never the transaction, its XDR or its hash. |
 
 ### 1. Install
 
-`@sorosentinel/guard-core` is `"private": true` in `packages/core/package.json` and is **not published to npm**. Consume it from source for now — by vendoring the repo, or by pointing your bundler at `packages/core/src/index.ts` (it is ESM TypeScript, run through Node's built-in type stripping).
+`@sorosentinel/guard-core` is `"private": true` in `packages/core/package.json` and is **not published to npm**. For now, use it from source: vendor the repo, or point your bundler at `packages/core/src/index.ts`, which is ESM TypeScript that Node runs through its built-in type stripping.
 
 ```bash
 corepack enable pnpm          # pins pnpm 10.34.7 by sha512 from package.json
@@ -124,11 +142,11 @@ make deps
 make verify                   # typecheck + tests + Intel's pinned vectors
 ```
 
-`package.json` declares `engines.node: >=22.12.0`, but unflagged type stripping is not available in every 22.x. If `node <file>.mts` fails on an unknown file extension, use Node 24 (what CI runs) rather than passing a flag.
+`package.json` declares `engines.node: >=22.12.0`, but not every 22.x strips types without a flag. If `node <file>.mts` fails on an unknown file extension, use Node 24, which CI runs, instead of adding a flag.
 
 ### 2. Run it once, from the artifacts in this repo
 
-No external services, no keys, no accounts. The pinned Intel signing vector supplies a real snapshot, and the committed fixtures supply a real envelope.
+This needs no external services, keys or accounts. Intel's pinned signing vector supplies a real snapshot, and the committed fixtures supply a real envelope.
 
 ```bash
 V=$(mktemp -d)
@@ -149,7 +167,7 @@ node -e '
 '
 ```
 
-Expected output: `key_id=test-key-1` and `public_key=ea4a6c63e29c…` (the vector's own 64-hex public key). That vector is Intel's committed test signing vector: its seed is documented as a test key, so the **format and the signature are real while the trust is not** — a snapshot signed by a production key verifies through exactly the same code.
+You should see `key_id=test-key-1` and `public_key=ea4a6c63e29c…`, the vector's own 64-hex public key. The vector's seed is documented as a test key, so the format and signature are real but the trust is not. A snapshot signed with a production key goes through exactly the same verification code.
 
 ```bash
 node examples/analyze-transaction/analyze.mts \
@@ -171,13 +189,13 @@ findings: 1
 not_checked: NC-EXECUTION-TIME
 ```
 
-Every field above is verbatim except the two account strings and the hash-x signer, which are the fixture's own test-vector keys and are shown elided here so the guide never reads like it is carrying a real user's address. Compare the prefixes and the numbers; `delta_min=-100` is the worst case in stroops, and it is the line that tells a wallet how much the transaction can take.
+The output above is verbatim except for the two account strings and the hash(x) signer. Those are the fixture's own test-vector keys, shortened here so the guide doesn't look like it carries a real user's address. `delta_min=-100` is the worst case in stroops: the most this transaction can take.
 
-Drop `--as-of` and the same command prints `snapshot: stale`, `status: partial` and `not_checked: NC-COUNTERPARTY-SIGNALS, NC-EXECUTION-TIME` — the vector's snapshot was generated 2026-10-27 and the default `asOf` is now. That is the behaviour you have to reproduce in your own UI, so it is worth seeing deliberately.
+Run the same command without `--as-of` and you get `snapshot: stale`, `status: partial` and `not_checked: NC-COUNTERPARTY-SIGNALS, NC-EXECUTION-TIME`. The vector's snapshot was generated on 2026-10-27, and without `--as-of` the reference time is now. Your UI has to handle exactly this case, so it's worth seeing on purpose.
 
 ### 3. Configure a call
 
-`analyze(xdr, ctx)` takes one `ctx`, and every field in it is a decision you have to make:
+`analyze(xdr, ctx)` takes one `ctx`, and you have to decide every field in it:
 
 ```ts
 import { analyze, analyzeAsync } from "./packages/core/src/index.ts";
@@ -194,84 +212,99 @@ const ctx: AnalyzeContext = {
 
 | Field | Notes |
 |---|---|
-| `networkPassphrase` | Which network you will sign **for**. Guard reads the passphrase off the envelope itself; this is the expected value. Anything it does not know (standalone, a fork) becomes `network: "unknown"` + `G-NETWORK-UNKNOWN` and never a clean result. |
-| `asOf` | Caller-supplied reference time. Required for a snapshot to be consulted at all: without it `snapshotStatus` is `no_as_of` and counterparties go unchecked. |
-| `snapshot.pinnedKeys` | Map of key id → 32 raw public key bytes, pinned in **your** build. A snapshot whose `key_id` is not in the map is not used. Guard verifies the Ed25519 signature itself; it never trusts an unsigned snapshot. |
-| `snapshot.maxAgeSeconds` | Optional; defaults to 900 (15 minutes). Past it, `snapshotStatus: "stale"` — surface that as "protection data stale", not as silence. |
-| `snapshot.data` | The snapshot as fetched. **Pass the raw bytes (`Uint8Array`) or the response text**: Guard then refuses anything over `maxBytes` before parsing it. An already-parsed object skips the byte cap; only the 1,000,000-entry cap applies. |
-| `snapshot.minVersion` | Optional; persisted from the last good snapshot to prevent rollback. Store `result.snapshotVersion` (present when `snapshotStatus` is `verified`) and pass it back here; a lower version is rejected as `rollback`. Anything other than a positive integer is `invalid_options`, never a silently disabled check. |
-| `snapshot.maxBytes` | Optional; defaults to 40 MiB (`MAX_SNAPSHOT_BYTES`). |
-| `snapshot.declaredLength` | Optional; the response's `Content-Length`, when you parse the JSON yourself. Over `maxBytes`, the snapshot is refused without being read. |
-| `snapshot.revokedKeyIds` | Optional; key ids to refuse even though they are pinned (`revoked_key`). This is your own configuration, like `pinnedKeys`: it takes effect when you ship it. Intel does not yet publish a signed revocation list. |
-| `rpc.url` | The endpoint `analyzeAsync` contacts for simulation and SEP-29 lookups. HTTPS enforced (plain HTTP permitted for loopback only). Nothing else receives data. |
-| `intel.url` | Optional. Intel's read API, used by `analyzeAsync` **only** when no snapshot settled the counterparties — a fresh snapshot that named every entity is the answer, and nothing is sent. HTTPS is enforced here too, and more strictly: a snapshot carries a signature, an API reply does not, so transport integrity is the only thing that says the answer came from Intel. Guard sends one `POST /v1/entities:batchGet` with the network, type and key of each counterparty (100 at most) and nothing else. Any timeout, HTTP error or unexpected reply leaves `NC-COUNTERPARTY-SIGNALS`: the fallback can only add findings, never remove the gap. |
-| `intel.timeoutMs` | Same transport rules as `rpc`: default 10 s, refused above 60 s rather than truncated. |
+| `networkPassphrase` | The network you will sign **for**. Guard reads the passphrase off the envelope; this is the value you expect. A network it doesn't know (standalone, a fork) becomes `network: "unknown"` plus `G-NETWORK-UNKNOWN`, never a clean result. |
+| `asOf` | The reference time, from the caller. Guard consults a snapshot only when this is set; without it `snapshotStatus` is `no_as_of` and counterparties go unchecked. |
+| `snapshot.pinnedKeys` | Key id → 32 raw public-key bytes, pinned in **your** build. A snapshot whose `key_id` isn't in the map is not used. Guard verifies the Ed25519 signature itself and never trusts an unsigned snapshot. |
+| `snapshot.maxAgeSeconds` | Optional; default 900 (15 minutes). Past that, `snapshotStatus` is `"stale"`. Show it as "protection data stale", never as silence. |
+| `snapshot.data` | The snapshot as fetched. **Pass the raw bytes (`Uint8Array`) or the response text**, so Guard can refuse anything over `maxBytes` before parsing. An object you parsed yourself skips the byte cap; only the 1,000,000-entry cap applies. |
+| `snapshot.minVersion` | Optional, for rollback protection. Store `result.snapshotVersion` (set when `snapshotStatus` is `verified`) and pass it back here; a lower version is rejected as `rollback`. Anything other than a positive integer is `invalid_options`, so a bad value can't quietly switch the check off. |
+| `snapshot.maxBytes` | Optional; default 40 MiB (`MAX_SNAPSHOT_BYTES`). |
+| `snapshot.declaredLength` | Optional: the response's `Content-Length`, if you parse the JSON yourself. Above `maxBytes`, the snapshot is refused unread. |
+| `snapshot.revokedKeyIds` | Optional: key ids to refuse even though they're pinned (`revoked_key`). Like `pinnedKeys`, this is your own configuration and takes effect when you ship it. Intel does not publish a signed revocation list yet. |
+| `rpc.url` | The endpoint `analyzeAsync` uses for simulation and SEP-29 lookups. Must be HTTPS (plain HTTP is allowed for loopback only). No other endpoint receives data. |
+| `intel.url` | Optional: Intel's read API. `analyzeAsync` uses it **only** for counterparties the snapshot didn't settle; if a fresh snapshot named every entity, nothing is sent. HTTPS is enforced here too, and more strictly: a snapshot is signed but an API reply isn't, so the transport is the only proof the answer came from Intel. Guard sends one `POST /v1/entities:batchGet` with the network, type and key of each counterparty (at most 100) and nothing else. A timeout, HTTP error or unexpected reply leaves `NC-COUNTERPARTY-SIGNALS` in place: the fallback can add findings but can never close the gap. |
+| `intel.timeoutMs` | Same rules as `rpc`: default 10 s, and anything above 60 s is refused rather than cut down. |
 
-Fetch a snapshot from Intel — `network` is a **required** query parameter (`schemas/openapi/intel.v1.yaml` in Intel, `/v1/snapshots/latest`, operation `getLatestSnapshot`):
+To fetch a snapshot from Intel, pass `network`, which is **required** (`schemas/openapi/intel.v1.yaml` in Intel, `/v1/snapshots/latest`, operation `getLatestSnapshot`):
 
 ```bash
 curl -fsS 'https://<intel-host>/v1/snapshots/latest?network=public' -o snapshot.json
 ```
 
-Today Intel signs snapshots with an interim key file, not a KMS: ADR 0006 chose Cloud KMS Ed25519, and the KMS signer itself is Intel issue #34, still gated on approval. So pin the key id and public key you receive out-of-band from Intel, and expect to change them.
+Intel currently signs snapshots with an interim key file. ADR 0006 chose Cloud KMS Ed25519, but the KMS signer (Intel issue #34) is still waiting for approval. Until then, pin the key id and public key Intel gives you out of band, and expect them to change.
 
-The rotation design (ADR 0006, Intel ARCHITECTURE OE4) keeps **two active key ids** with a keyset pinned in Guard and a revocation list in the release — which is why `pinnedKeys` is a map rather than a single key: you can pin the incoming key before the outgoing one is retired, and a snapshot signed by a key you have revoked simply does not verify. There is no rotation runbook yet; Intel's `docs/project_structure.md` lists `runbooks/snapshot-key-rotation.md` as intended but unwritten.
+The rotation design (ADR 0006, Intel ARCHITECTURE OE4) keeps **two active key ids**, with the keyset pinned in Guard and a revocation list in each release. That's why `pinnedKeys` is a map: you can pin the incoming key before the outgoing one retires, and a snapshot signed with a key you've revoked won't verify. There is no rotation runbook yet. Intel's `docs/project_structure.md` lists `runbooks/snapshot-key-rotation.md` as planned.
 
 ### 4. Handle every status
 
-Four statuses, and the contract is that a host must render all four. [ADR 0005 (draft)](docs/adr/0005-guard-integrator-contract.md) is that contract: six things a host must show, none of them suppressible. It is still a draft, and its open questions include who enforces it. Guard's reference host is `examples/analyze-transaction/analyze.mts`, and `packages/core/test/example.test.ts` drives it over fixtures so the reference cannot quietly shrink into the tidy case — read that test as the executable version of this table.
+There are four statuses, and a host must render all four. [ADR 0005 (draft)](docs/adr/0005-guard-integrator-contract.md) sets out that contract: six things a host must show, none of which can be hidden. It's still a draft; one open question is who enforces it. The reference host is `examples/analyze-transaction/analyze.mts`. `packages/core/test/example.test.ts` runs it over the fixtures, which keeps the reference from shrinking to the easy case, so read that test as the executable version of this table.
 
-| `status` | What it means | What the UI must do |
+| `status` | Meaning | What the UI must do |
 |---|---|---|
-| `findings_present` | At least one finding. | Show **all** findings, worst first, with `operationCount` and `txHash`. |
-| `no_issues_found` | Everything applicable was checked and nothing fired. | Show it **with** `notChecked`. Absence of data ≠ safety. |
-| `partial` | Something could not be checked — stale snapshot, simulation failed, an operation with no derived effects. | Still show findings, and name the gap. Never collapse to "no issues". |
-| `unanalyzable` | The envelope did not decode (`decode_failed`, `input_too_large`, `invalid_network_passphrase`). | Stop and tell the user it could not be analyzed. `txHash` is `null`; there is no operation count. |
+| `findings_present` | At least one finding fired. | Show **every** finding, worst first, with `operationCount` and `txHash`. |
+| `no_issues_found` | Everything that applied was checked, and nothing fired. | Show it **together with** `notChecked`. No data does not mean no risk. |
+| `partial` | Something couldn't be checked: a stale snapshot, a failed simulation, an operation with no derived effects. | Still show the findings, and name the gap. Never collapse it into "no issues". |
+| `unanalyzable` | The envelope didn't decode (`decode_failed`, `input_too_large`, `invalid_network_passphrase`). | Stop and tell the user it couldn't be analyzed. `txHash` is `null` and there is no operation count. |
 
-Two rules fall out of that table and are the ones integrators most often break:
+Integrators most often get two things wrong:
 
-- **`partial` is not `no_issues_found`.** If you render `findings.length === 0` as "all clear", a stale snapshot becomes a false reassurance — the exact failure the product exists to prevent.
-- **`unanalyzable` must still block the flow.** `analyze()` never throws, so there is no exception to catch. If you only branch on `findings_present`, an undecodable transaction sails through.
+- **Treating `partial` as `no_issues_found`.** If you show `findings.length === 0` as "all clear", a stale snapshot becomes false reassurance, which is the exact failure this product exists to prevent.
+- **Letting `unanalyzable` through.** `analyze()` never throws, so there is no exception to catch. If you branch only on `findings_present`, an undecodable transaction passes straight through.
 
-`notChecked` codes you will see: `NC-DECODE`, `NC-EXECUTION-TIME` (always — behavior at landing can differ from what was simulated), `NC-COUNTERPARTY-SIGNALS`, `NC-OPERATION-EFFECTS`, `NC-SIMULATION`, `NC-NETWORK-COVERAGE`, `NC-MEMO-REQUIRED`.
+The `notChecked` codes you'll see:
+- `NC-DECODE`
+- `NC-EXECUTION-TIME`, always present, because behaviour when the transaction lands can differ from what was simulated
+- `NC-COUNTERPARTY-SIGNALS`
+- `NC-OPERATION-EFFECTS`
+- `NC-SIMULATION`
+- `NC-NETWORK-COVERAGE`
+- `NC-MEMO-REQUIRED`
 
-For the latency budget, `analyze` is synchronous and takes no network: measured at p95 **1.4 ms** over 35 fixtures with a verified snapshot. `analyzeAsync` adds the simulation round trip — p95 **454 ms** in one testnet run, where the network was essentially the whole cost. Intel's `docs/runbooks/guard-latency-baseline-2026-10.md` has the record and the caveats.
+On latency: `analyze` is synchronous and uses no network. Its p95 was **1.4 ms** over 35 fixtures with a verified snapshot. `analyzeAsync` adds the simulation round trip, and its p95 was **454 ms** in one testnet run, almost all of it network time. Intel's `docs/runbooks/guard-latency-baseline-2026-10.md` has the full record and its caveats.
 
-### 5. Findings text: today you show facts, not prose
+### 5. Findings text: show facts for now
 
-`Finding.statement` is typed `null`, and that is not a placeholder. Public prose comes only from the wording renderer (`packages/core/src/wording/render.ts`), which refuses any template that is not counsel-approved — and as of 2026-10-29 **all twelve** Intel templates and the standard attribution are `status: draft` (`wording/templates/en/*.yaml`, Intel issue #32).
+`Finding.statement` is typed `null` on purpose. Public prose comes only from the wording renderer (`packages/core/src/wording/render.ts`), which refuses any template counsel hasn't approved. As of 2026-10-29, **all twelve** Intel templates and the standard attribution are `status: draft` (`wording/templates/en/*.yaml`, Intel issue #32).
 
-Feeding the real `tx.signer_added.v1` template to the renderer returns exactly:
+Give the real `tx.signer_added.v1` template to the renderer and you get exactly this:
 
 ```json
 {"ok":false,"error":{"code":"not_approved","detail":"template tx.signer_added.v1 is draft"},
  "facts":{"account":"G…","signer":"X…","weight":"1","as_of":"2026-10-27T00:01:00Z"}}
 ```
 
-So the fail-closed path is not a hypothetical you should defend against later; it is the only path today. Render `facts` as structured data (a table of account/signer/weight), and **do not write your own sentences about what the transaction means** — inventing wording in the wallet is what G-12 exists to avoid, and `statement` will start filling in when Intel #32 lands without your code changing.
+So today the fail-closed path is the only path. Show `facts` as structured data, for example a table of account, signer and weight. **Do not write your own sentences about what the transaction means**: wording invented in the wallet is what G-12 exists to prevent. `statement` will start filling in when Intel #32 lands, without any change to your code.
 
 When it does, the call is `Renderer.create(registry, { methodologyUrl, reviewUrl }).render({ templateId, severity, asOf, method, rulesetVersion, slots })`, with `slotValue(type, raw)` for typed slots. There is deliberately no free-text slot type.
 
-You do not have to build the display yourself. `renderFindings(result, { doc, statementFor?, labels?, headingLevel? })` from `packages/core/src/ui/findings.ts` (exported from the package index) is the reference view for PRD G-12: one plain-DOM `<section role="region">` that writes **no prose of its own**. Its only text is field names (`DEFAULT_LABELS`, overridable), every value reaches the DOM through `createTextNode` after `sanitizeUntrusted`, nothing untrusted becomes a link, and `assurance` is shown as the code rather than as "ledger" when it is not. Omit `statementFor`, or let a render fail, and it falls back to the finding's structured facts — which is what the draft-template state above produces. `node packages/core/scripts/demo-findings.ts` writes a page of every display state (many operations, a critical finding, an unbounded delta, a merge) under `$TMPDIR` — pass a path to choose one, `--with-wording` to render the templates — so you can read the markup in a browser; `packages/core/test/ui-findings.test.ts` is the executable version of the contract.
+You don't have to build the display yourself. `renderFindings(result, { doc, statementFor?, labels?, headingLevel? })` from `packages/core/src/ui/findings.ts` (exported from the package index) is the reference view for PRD G-12. It builds one plain-DOM `<section role="region">` and writes **no prose of its own**:
+
+- Its only text is field names (`DEFAULT_LABELS`, which you can override).
+- Every value goes through `sanitizeUntrusted` and reaches the DOM through `createTextNode`.
+- Nothing untrusted becomes a link.
+- `assurance` is shown as its code when it isn't `ledger`.
+- If you omit `statementFor`, or a render fails, it falls back to the finding's structured facts, which is what the draft-template state produces.
+
+`node packages/core/scripts/demo-findings.ts` writes a page showing every display state (many operations, a critical finding, an unbounded delta, a merge) under `$TMPDIR`, so you can read the markup in a browser. Pass a path to choose where it goes, or `--with-wording` to render the templates. `packages/core/test/ui-findings.test.ts` is the executable version of the contract.
 
 ### 6. Data handling in your UI
 
-- **Amounts are `bigint` stroops** — 7 decimal fixed point, never a float. `deltaMax: null` means *unbounded*, which is the case a user most needs to see; show the worst side first ("up to X").
-- **`assurance`** is `"ledger"` or `"contract_reported"`. The second came from contract event data, not the ledger, and must never be presented as ledger truth.
-- **Asset codes, memos, domains and any other string from the transaction are attacker-chosen.** Run them through `sanitizeUntrusted` (strips control and bidi characters, caps display length) before they reach the DOM or a terminal, use `escapeHtml` for HTML, and never linkify.
-- **Do not log raw XDR or user addresses by default** (AGENTS.md §6). The example prints them because it is a local CLI over fixtures; a production host should not.
-- Findings are ordered and complete: render `r.findings` in full, never `slice(0, 3)`.
+- **Amounts are `bigint` stroops**: 7-decimal fixed point, never a float. `deltaMax: null` means *unbounded*, which is the case a user most needs to see. Show the worst side first ("up to X").
+- **`assurance`** is `"ledger"` or `"contract_reported"`. The second comes from contract events, not the ledger, and must never be shown as ledger truth.
+- **Asset codes, memos, domains and every other string from the transaction are chosen by whoever built it.** Pass them through `sanitizeUntrusted` before they reach the DOM or a terminal (it strips control and bidi characters and caps the display length). Use `escapeHtml` for HTML, and never turn them into links.
+- **Don't log raw XDR or user addresses by default** (AGENTS.md §6). The example prints them because it's a local CLI over fixtures; a production host should not.
+- Findings are ordered and complete. Render `r.findings` in full, never `slice(0, 3)`.
 
 ### 7. Before you ship
 
 - [ ] `partial` and `unanalyzable` each produce a visible state, and neither reads as "no issues".
-- [ ] A non-`verified` `snapshotStatus` is surfaced — `stale` in particular is the "protection data stale" state, not a silent downgrade.
-- [ ] Every finding renders, with `operationCount` and `txHash` (for a fee bump, the inner hash — the one that is actually signed).
-- [ ] Your build pins the snapshot key id and public key, and you have a plan for rotation.
-- [ ] The RPC endpoint is one you configure and audit, and so is `intel` if you set it; nothing else leaves the device.
-- [ ] Amounts are `bigint`, worst case first, and `assurance` is distinguished.
-- [ ] Untrusted strings are sanitized; no wording of your own describes a transaction. If you render the view rather than use `renderFindings`, `packages/core/test/ui-findings.test.ts` lists what it already guarantees.
-- [ ] `make verify` passes in your fork, and Intel's pinned vectors still pass (they are the contract).
+- [ ] A `snapshotStatus` other than `verified` is shown to the user. `stale` is the "protection data stale" state.
+- [ ] Every finding renders with `operationCount` and `txHash`. For a fee bump, that's the inner hash, the one that is actually signed.
+- [ ] Your build pins the snapshot key id and public key, and you have a plan for rotating them.
+- [ ] You configure and audit the RPC endpoint, and `intel` too if you set it. Nothing else leaves the device.
+- [ ] Amounts are `bigint`, worst case first, and `assurance` is shown.
+- [ ] Untrusted strings are sanitized, and none of your own wording describes a transaction. If you render the view yourself instead of using `renderFindings`, `packages/core/test/ui-findings.test.ts` lists what `renderFindings` already guarantees.
+- [ ] `make verify` passes in your fork, and Intel's pinned vectors still pass, because they are the contract.
 
 ## Repository layout
 
@@ -279,21 +312,24 @@ You do not have to build the display yourself. `renderFindings(result, { doc, st
 |---|---|
 | `packages/core/src/decode/` | Envelope, operation and authorization-entry decoder |
 | `packages/core/scripts/` | Fixture generator, replay harness, latency benchmark |
-| `packages/adapter-reference/` | Reference SEP-43 wallet wrapper: analyze, review, then sign |
+| `packages/cli/` | The `sorosentinel` CLI and the npm package build ([README](packages/cli/README.md)) |
 | `packages/mcp/` | Stdio MCP server: `check_transaction`, `check_auth_entry`, `explain_codes` |
+| `packages/extension/` | Manifest V3 browser extension, plus the DOM renderer it shares with the playground ([README](packages/extension/README.md)) |
+| `packages/playground/` | Web playground deployed to GitHub Pages ([README](packages/playground/README.md)) |
+| `packages/adapter-reference/` | Reference SEP-43 wallet wrapper: analyze, review, then sign |
 | `fixtures/tx/` | Generated benign and hostile transaction fixtures |
 | `fixtures/auth_entry/` | Generated benign and hostile authorization-entry fixtures |
-| `examples/analyze-transaction/` | Reference host for the four statuses |
-| `examples/wallet-adapter/` | Reference signing flow in front of a stub wallet |
+| `examples/analyze-transaction/` | Reference host for the four statuses ([README](examples/analyze-transaction/README.md)) |
+| `examples/wallet-adapter/` | Reference signing flow in front of a stub wallet ([README](examples/wallet-adapter/README.md)) |
 | `docs/` | Generated copies of the canonical docs (edit them in Intel) |
 
 ## Contributing
 
-Pick an open issue (every issue is labeled by difficulty, type and area; new contributors can start with `good first issue`), comment to be assigned, then follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Every PR must pass `make verify`. AI coding agents must follow [AGENTS.md](AGENTS.md).
+Questions and coordination happen in [Issues](https://github.com/SoroSentinel/Sorosentinel-guard/issues). Every issue is labelled by difficulty, type and area, and `good first issue` is the place to start. Comment on one to be assigned, then follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Every PR must pass `make verify`. AI coding agents must follow [AGENTS.md](AGENTS.md).
 
 ## Security
 
-Do not open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md). This code is **not audited**.
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue. This code has **not been audited**.
 
 ## Contributors
 

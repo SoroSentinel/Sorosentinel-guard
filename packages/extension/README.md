@@ -1,12 +1,12 @@
 # SoroSentinel Guard extension
 
-A Manifest V3 companion for the SoroSentinel Guard SDK. It **inspects and never
-intercepts**: you paste a transaction, a `web+stellar:tx` link or JSON with an
-`xdr` field (or right-click one), and it shows the same analysis the CLI prints.
-It does not sign, submit, block, or hook another wallet, and it never touches a
-private key.
+A Manifest V3 companion for the SoroSentinel Guard SDK. You paste a
+transaction, a `web+stellar:tx` link or JSON with an `xdr` field, or right-click
+one on a page, and it shows the same analysis the CLI prints. It only inspects.
+It does not sign, submit or block anything, it does not hook into another
+wallet, and it never touches a private key.
 
-Approved: Manifest V3 inspection companion (written approval for BUILD_PLAN #10, 2026-12-03)
+The project owner approved it in writing as BUILD_PLAN #10 on 2026-12-03 (ADR 0007).
 
 ## Build and load
 
@@ -20,9 +20,9 @@ pnpm run build && pnpm run test
 
 Then in Chrome (or another Chromium browser):
 
-1. Open `chrome://extensions`, enable **Developer mode**.
-2. **Load unpacked** and select `packages/extension/dist` (generated; ignored by git).
-3. Reload the extension after a rebuild.
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Choose **Load unpacked** and select `packages/extension/dist` (generated, and ignored by git).
+3. After a rebuild, reload the extension.
 
 `make verify` builds and tests the extension, so a broken bundle fails CI.
 
@@ -30,9 +30,9 @@ Then in Chrome (or another Chromium browser):
 
 | Permission | Why |
 |---|---|
-| `storage` | Settings and the address book in `chrome.storage.local` only. The book is never written to `storage.sync`, never leaves the device, and is not sent anywhere. |
-| `contextMenus` | A "Check with SoroSentinel" item for a selection or a `web+stellar:` link. |
-| `activeTab` + `scripting` | Reads `href` attributes of the current tab **only** when you press "Find Stellar links on this page". |
+| `storage` | Keeps settings and the address book in `chrome.storage.local` only. The book is never written to `storage.sync` and never leaves the device. |
+| `contextMenus` | Adds a "Check with SoroSentinel" item for a selection or a `web+stellar:` link. |
+| `activeTab` + `scripting` | Reads the `href` attributes in the current tab, **only** when you press "Find Stellar links on this page". |
 | `optional_host_permissions: https://*/*` | Nothing is granted up front. When you configure an https snapshot URL and press **Allow access**, Chrome asks for that one host. |
 
 There are no default host permissions, no content scripts, no telemetry, no
@@ -42,28 +42,32 @@ remote code, and no `eval`. The popup runs under
 ## What it analyzes
 
 The extension calls the CLI's shared analysis path (`runCheck` from
-`packages/cli`), which calls Guard's `analyze` / `analyzeAuthEntry`. Findings,
+`packages/cli`), which calls Guard's `analyze` or `analyzeAuthEntry`. Findings,
 effects (integer stroops, worst case first), account changes, status labels and
-not-checked codes all come from Guard and the CLI; this package adds no finding
-codes and no analysis rules. Statuses are `findings_present`, `no_issues_found`,
-`partial` or `unanalyzable` — never "safe".
+not-checked codes all come from Guard and the CLI. This package adds no finding
+codes and no analysis rules. The statuses are `findings_present`,
+`no_issues_found`, `partial` and `unanalyzable`; it never says "safe".
 
-The RPC and Intel API paths are disabled: the extension never contacts an RPC
-node and never sends an address to Intel. The only optional egress is a signed
-snapshot download from the https host you configured.
+The RPC and Intel API paths are switched off, so the extension never contacts an
+RPC node and never sends an address to Intel. The only network request it can
+make is an optional download of a signed snapshot from the https host you set.
+
+The result view is drawn by `src/browser/render.ts`, which the
+[web playground](../playground/README.md) also uses, so the two always show the
+same thing.
 
 ## States you will see
 
 | State | What is shown |
 |---|---|
-| Empty input | "Paste a transaction envelope…" — nothing is analyzed |
+| Empty input | "Paste a transaction envelope…"; nothing is analyzed |
 | Not base64, address, hash, cut-off base64, unknown network | The CLI's refusal, by name; no status is invented |
 | `S…` seed anywhere | Refused; the value is not stored, echoed, or analyzed, and nothing is fetched |
-| Repeated SEP-7 parameter | Refused (`sep7_ambiguous`) rather than guessing which value a wallet would use |
+| Repeated SEP-7 parameter | Refused (`sep7_ambiguous`), because wallets disagree on which value wins |
 | No snapshot configured | Banner "No snapshot configured", status `partial`, `NC-COUNTERPARTY-SIGNALS` listed |
 | Snapshot host permission denied | Banner explaining paste mode; envelope-only analysis, `partial` |
 | Offline | Banner "Offline"; envelope-only analysis, `partial` |
-| Snapshot stale or unverifiable | Banner "Protection data stale" / "Snapshot not verified"; never a clean result |
+| Snapshot stale or unverifiable | Banner "Protection data stale" or "Snapshot not verified"; never a clean result |
 | Verified snapshot | No banner; `snapshot: verified` |
 
 Every result ends with Guard's standard attribution: an indicator, not a
@@ -71,25 +75,26 @@ determination of intent or wrongdoing.
 
 ## Address book
 
-One public `G…`, `M…` or `C…` address per line, optional label, `#` comments —
-the CLI's `--known` format and parser. Addresses in a transaction are marked
-`known`, `unlisted`, or `LOOKALIKE` (same first and last three characters as an
-entry but a different address), with lookalikes shown first and in full.
+The format and parser are the CLI's `--known` ones: one public `G…`, `M…` or
+`C…` address per line, an optional label, and `#` for comments. Each address in
+a transaction is marked `known`, `unlisted` or `LOOKALIKE`. A lookalike is a
+different address with the same first and last three characters as an entry;
+lookalikes are listed first and shown in full.
 
 ## Text
 
-Every visible string lives in `src/strings.ts` (the manifest's name and
-description duplicate it because Chrome reads them first; a test keeps them
-equal). `test/text.test.ts` runs all of it through Intel's
-`intel-schemas/blocklist.yaml` and refuses "safe". Untrusted values (addresses,
-labels, memos, SEP-7 fields, snapshot data) are sanitized by Guard's
-`sanitizeUntrusted` before display, written with `textContent` only, and never
-turned into links.
+Every visible string lives in `src/strings.ts`. The manifest repeats the name
+and description, because Chrome reads them before any script runs, and a test
+keeps the two copies equal. `test/text.test.ts` runs every string through
+Intel's `intel-schemas/blocklist.yaml` and rejects "safe". Untrusted values
+(addresses, labels, memos, SEP-7 fields, snapshot data) go through Guard's
+`sanitizeUntrusted`, are written with `textContent` only, and never become links.
 
 ## Unverified
 
-- The extension has not been loaded in a real Chrome build in this environment;
-  the bundle and the pure logic are tested, not the browser wiring.
+- The extension has not yet been loaded in a real Chrome build. The bundle and
+  the pure logic are tested; the browser wiring is not. (The shared renderer
+  has been checked in Chromium through the playground.)
 - `chrome.action.openPopup()` (Chrome 127+) is tried after a context-menu click;
   if it is refused, the extension opens `popup.html` in a standalone popup
   window, and failing that the badge shows and the next toolbar click reads the
