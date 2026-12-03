@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- 30-second playground clip (`media/playground-demo.mp4` + poster), recorded from the built page by `packages/playground/scripts/record-demo.py` (Playwright + ffmpeg, no new dependency) and embedded under README "Try it". The script fails instead of saving a clip if the page or an example renders nothing (BUILD_PLAN_SOLID S4).
+
 - Web playground (`packages/playground`, `make playground`), deployed to GitHub Pages: paste a transaction, SEP-7 link or JSON and see effects, findings and not-checked codes, with eleven examples taken from the test fixtures. It reuses the extension's `inspect()` and renderer (now shared in `packages/extension/src/browser/render.ts`), runs entirely in the browser with `connect-src 'none'`, refuses secret keys without echoing them, and puts only envelopes into share links (in the URL fragment).
 
 - npm package `sorosentinel` (`make package`): bundles the CLI, the MCP server (`sorosentinel-mcp`) and guard-core into plain ESM with `rolldown`, depending only on the pinned `@stellar/stellar-sdk`, so `npx sorosentinel check` works once published. `make package-check` (also in CI) installs the packed tarball in an empty folder and runs both binaries.
