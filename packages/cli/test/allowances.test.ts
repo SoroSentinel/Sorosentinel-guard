@@ -83,16 +83,22 @@ function decodeCall(envelope: string): DecodedCall {
 
 interface RpcOptions {
   sim?: (token: string) => unknown;
-  events?: unknown[];
+  events?: unknown[] | ((params: Record<string, unknown>) => unknown);
+  health?: Record<string, unknown>;
+  calls?: { method: string; params: Record<string, unknown> }[];
 }
 
 function rpc(o: RpcOptions): (url: string, body: string) => Promise<Response> {
   return (url, body) => {
     const req = JSON.parse(body) as { method: string; params: Record<string, unknown> };
+    o.calls?.push({ method: req.method, params: req.params });
     let result: unknown;
     switch (req.method) {
       case "getNetwork":
         result = { passphrase: Networks.PUBLIC };
+        break;
+      case "getHealth":
+        result = o.health ?? { status: "healthy", latestLedger: 42, oldestLedger: 1, ledgerRetentionWindow: 42 };
         break;
       case "getLedgerEntries":
         result = { latestLedger: 42, entries: accountEntries(ACCOUNT) };
@@ -105,7 +111,8 @@ function rpc(o: RpcOptions): (url: string, body: string) => Promise<Response> {
         break;
       }
       case "getEvents":
-        result = { events: o.events ?? [], latestLedger: 42 };
+        result =
+          typeof o.events === "function" ? o.events(req.params) : { events: o.events ?? [], latestLedger: 42 };
         break;
       default:
         throw new Error(`unexpected method ${req.method} to ${url}${body === "" ? "" : ""}`);
@@ -162,6 +169,37 @@ function event(contractId: string, ledger: number, spender: string, amount: bigi
   };
 }
 
+/** SEP-41 also permits the map form `{ amount, live_until_ledger }` for approve data. */
+function mapEvent(contractId: string, ledger: number, spender: string, amount: bigint, expiration: number): unknown {
+  return {
+    contractId,
+    type: "contract",
+    ledger,
+    topic: [
+      xdr.ScVal.scvSymbol("approve").toXDR("base64"),
+      new Address(ACCOUNT).toScVal().toXDR("base64"),
+      new Address(spender).toScVal().toXDR("base64"),
+    ],
+    value: xdr.ScVal
+      .scvMap([
+        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: i128Val(amount) }),
+        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("live_until_ledger"), val: xdr.ScVal.scvU32(expiration) }),
+      ])
+      .toXDR("base64"),
+  };
+}
+
+/** A well-formed event that is not an approve; it must be skipped without failing the scan. */
+function otherEvent(ledger: number): unknown {
+  return {
+    contractId: TOKEN,
+    type: "contract",
+    ledger,
+    topic: [xdr.ScVal.scvSymbol("transfer").toXDR("base64"), new Address(SPENDER).toScVal().toXDR("base64")],
+    value: i128Val(1n).toXDR("base64"),
+  };
+}
+
 const log = (r: { out: string; err: string }) => r.out + r.err;
 
 interface Doc {
@@ -215,12 +253,69 @@ describe("sorosentinel allowances", () => {
     const doc = JSON.parse(r.out) as Doc;
     expect(r.code).toBe(EXIT.partial);
     expect(doc.intel.source).toBe("events");
-    expect(doc.intel.detail).toContain("about 7 days");
+    expect(doc.intel.detail).toContain("retained window");
     expect(doc.coverage.complete).toBe(false);
     expect(doc.rows).toHaveLength(1);
     expect(doc.rows[0]?.token).toBe(TOKEN);
     expect(doc.notChecked).toContain("NC-OLDER-HISTORY");
     expect(r.out).not.toContain("fetch failed");
+    lint(log(r));
+  });
+
+  it("starts the event scan at the oldest ledger the node reports, not a hardcoded window", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
+      fetch: env({
+        intel: "down",
+        rpc: {
+          calls,
+          health: { status: "healthy", latestLedger: 42, oldestLedger: 25, ledgerRetentionWindow: 18 },
+          events: [event(TOKEN, 30, SPENDER, 4n, 0)],
+        },
+      }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(doc.coverage.fromLedger).toBe(25);
+    const first = calls.find((c) => c.method === "getEvents");
+    expect(first?.params["startLedger"]).toBe(25);
+    lint(log(r));
+  });
+
+  it("pages with the reply cursor and never sends startLedger alongside it", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    const page = Array.from({ length: 200 }, (_, i) => otherEvent(10 + (i % 5)));
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
+      fetch: env({
+        intel: "down",
+        rpc: {
+          calls,
+          events: (params) =>
+            params["startLedger"] === undefined
+              ? { events: [], latestLedger: 42 }
+              : { events: page, latestLedger: 42, cursor: "c1" },
+        },
+      }),
+    });
+    expect(r.code).toBe(EXIT.partial);
+    const pages = calls.filter((c) => c.method === "getEvents");
+    expect(pages).toHaveLength(2);
+    const firstPage = pages[0]?.params["pagination"] as Record<string, unknown>;
+    expect(pages[0]?.params["startLedger"]).toBe(1);
+    expect(firstPage["cursor"]).toBeUndefined();
+    const secondPage = pages[1]?.params["pagination"] as Record<string, unknown>;
+    expect(pages[1]?.params["startLedger"]).toBeUndefined();
+    expect(secondPage["cursor"]).toBe("c1");
+    lint(log(r));
+  });
+
+  it("reads approve events whose data uses the SEP-41 map form", async () => {
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
+      fetch: env({ intel: "down", rpc: { events: [mapEvent(TOKEN, 30, SPENDER, 7n, 0)] } }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(doc.rows).toHaveLength(1);
+    expect(doc.rows[0]?.token).toBe(TOKEN);
+    expect(doc.rows[0]?.indexed.amount).toBe("7");
     lint(log(r));
   });
 
@@ -265,7 +360,7 @@ describe("sorosentinel allowances", () => {
     lint(log(r));
   });
 
-  it("builds an unsigned approve(from, spender, 0, current ledger) envelope", async () => {
+  it("builds an unsigned approve(from, spender, 0, 0) envelope that cannot go stale", async () => {
     const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL, "--build-revoke", `${TOKEN}:${SPENDER}`], {
       fetch: env({ intel: indexDoc([indexRow(TOKEN, SPENDER, "5")]), rpc: { sim: () => simAmount(5n) } }),
     });
@@ -284,8 +379,9 @@ describe("sorosentinel allowances", () => {
     if (amount?.type !== "scvI128" || expiration?.type !== "scvU32") throw new Error("wrong argument types");
     expect(amount.i128.lo.toString()).toBe("0");
     expect(amount.i128.hi.toString()).toBe("0");
-    expect(expiration.u32).toBe(42);
-    expect(doc.revoke?.expirationLedger).toBe(42);
+    // SEP-41 allows live_until_ledger below the current ledger when amount is 0.
+    expect(expiration.u32).toBe(0);
+    expect(doc.revoke?.expirationLedger).toBe(0);
     lint(log(r));
   });
 

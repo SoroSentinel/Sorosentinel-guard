@@ -22,9 +22,9 @@ const MAX_INTEL_BYTES = 1024 * 1024;
 const MAX_EVENTS = 2_000;
 const EVENTS_PAGE = 200;
 const EVENTS_PAGES = 10;
-// RPC keeps about 7 days of events; 5s ledgers put a week at 120,960.
-// TODO(verify): exact retention and ledger close time at the time of reading.
-export const HISTORY_LEDGERS = 120_960;
+// Stellar RPC keeps a node-configured, ledger-denominated event window (stock
+// default 120,960 ledgers). The window in force is read per run from
+// getHealth's oldestLedger, never assumed from a ledger cadence.
 
 export type RowStatus = "live" | "expired" | "not_live" | "not_verified" | "unanalyzable";
 
@@ -183,7 +183,7 @@ export async function runAllowances(req: AllowancesRequest): Promise<AllowancesR
 
   let revoke: AllowancesDocument["revoke"] = null;
   if (req.buildRevoke !== null) {
-    revoke = buildRevoke(req.buildRevoke, checked, account.normalized, seq, latestLedger, req.networkPassphrase);
+    revoke = buildRevoke(req.buildRevoke, checked, account.normalized, seq, req.networkPassphrase);
   }
 
   const partial = source === "events" || eventsLimited || unverified > 0 || unreadable > 0;
@@ -323,10 +323,17 @@ interface RawEvent {
 }
 
 async function readEvents(rpc: RpcConfig, account: string, latestLedger: number): Promise<EventsRead> {
-  const from = Math.max(1, latestLedger - HISTORY_LEDGERS + 1);
+  // getEvents errors when startLedger predates the node's retained window, so
+  // ask getHealth for the oldest ledger actually held and start there.
+  const health = await callRpc(rpc, "getHealth", {}, MAX_SIMULATION_RESPONSE_BYTES);
+  if (!health.ok) return { ok: false };
+  const oldestLedger = numberField(health.result, "oldestLedger");
+  if (oldestLedger === null || oldestLedger < 1 || oldestLedger > latestLedger) return { ok: false };
+  const from = oldestLedger;
   const owner = new Address(account).toScVal().toXDR("base64");
   // Topic 0 is the event name, topic 1 the owner, topic 2 the spender.
-  // TODO(verify): getEvents pagination (cursor field, start/cursor exclusivity) against the RPC spec.
+  // getEvents: startLedger is inclusive and must be omitted once a cursor is
+  // used; a cursor selects events strictly after the last one in the reply.
   const filters = [{ type: "contract", topics: [["*", owner, "*"]] }];
   const latest = new Map<string, IndexRow>();
   let cursor: string | null = null;
@@ -370,7 +377,8 @@ async function readEvents(rpc: RpcConfig, account: string, latestLedger: number)
 }
 
 /** Null when the event is not a decodable SEP-41 approve; unreadable events are skipped, never guessed.
- * TODO(verify): approve topics `[approve, from, spender]` and data `[amount, expiration_ledger]` against SEP-41. */
+ * SEP-41 (v0.5.2, updated 2026-08-24): topics `[approve, from, spender]`; data
+ * `[amount: i128, live_until_ledger: u32]` or `{ amount, live_until_ledger }`. */
 function decodeApprove(raw: RawEvent, account: string): IndexRow | null {
   if (raw.topic.length < 3) return null;
   try {
@@ -381,19 +389,45 @@ function decodeApprove(raw: RawEvent, account: string): IndexRow | null {
     if (from !== account || spender === null) return null;
     if (!StrKey.isValidContract(raw.contractId)) return null;
     const data = xdr.ScVal.fromXdr(raw.value, "base64");
-    if (data.type !== "scvVec") return null;
-    const values = data.vec;
-    if (values === null || values.length !== 2) return null;
-    const first = values[0];
-    const second = values[1];
-    if (first === undefined || second === undefined) return null;
-    const amount = i128(first);
-    const expiration = u32(second);
-    if (amount === null || expiration === null || amount < 0n) return null;
-    return { token: raw.contractId, spender, amount: amount.toString(), expirationLedger: expiration, lastEventLedger: raw.ledger, hostile: false };
+    const approval = approveBody(data);
+    if (approval === null || approval.amount < 0n) return null;
+    return {
+      token: raw.contractId,
+      spender,
+      amount: approval.amount.toString(),
+      expirationLedger: approval.expiration,
+      lastEventLedger: raw.ledger,
+      hostile: false,
+    };
   } catch {
     return null;
   }
+}
+
+function approveBody(data: xdr.ScVal): { amount: bigint; expiration: number } | null {
+  if (data.type === "scvVec") {
+    const vec = data.vec;
+    if (vec === null || vec.length !== 2) return null;
+    const [amountVal, expirationVal] = vec;
+    if (amountVal === undefined || expirationVal === undefined) return null;
+    const amount = i128(amountVal);
+    const expiration = u32(expirationVal);
+    return amount === null || expiration === null ? null : { amount, expiration };
+  }
+  if (data.type === "scvMap") {
+    const map = data.map;
+    if (map === null) return null;
+    let amount: bigint | null = null;
+    let expiration: number | null = null;
+    for (const entry of map) {
+      if (entry.key.type !== "scvSymbol") continue;
+      const name = entry.key.sym.toString();
+      if (name === "amount") amount = i128(entry.val);
+      else if (name === "live_until_ledger") expiration = u32(entry.val);
+    }
+    return amount === null || expiration === null ? null : { amount, expiration };
+  }
+  return null;
 }
 
 function asBase64(v: unknown): string {
@@ -453,7 +487,6 @@ function buildRevoke(
   rows: AllowanceRow[],
   account: string,
   seq: string,
-  latestLedger: number,
   passphrase: string,
 ): AllowancesDocument["revoke"] {
   const colon = spec.indexOf(":");
@@ -466,14 +499,16 @@ function buildRevoke(
   if (row === undefined) throw new CliError(EXIT.usage, "no_such_allowance", ALLOWANCES.noSuchAllowance(`${token}:${spender}`));
   let envelope: string;
   try {
-    // TODO(verify): whether tokens require expiration_ledger >= the current ledger at submission.
+    // SEP-41: live_until_ledger cannot be less than the current ledger unless
+    // amount is 0. This envelope is signed and submitted later, so a read-time
+    // ledger would go stale; 0 is valid for a zero amount and cannot expire.
     const zero = xdr.ScVal.scvI128(new xdr.Int128Parts({ hi: xdr.Int64.fromString("0"), lo: xdr.Uint64.fromString("0") }));
     const call = new Contract(token).call(
       "approve",
       new Address(account).toScVal(),
       new Address(spender).toScVal(),
       zero,
-      xdr.ScVal.scvU32(latestLedger),
+      xdr.ScVal.scvU32(0),
     );
     const tx = new TransactionBuilder(new Account(account, seq), { fee: BASE_FEE, networkPassphrase: passphrase })
       .addOperation(call)
@@ -483,7 +518,7 @@ function buildRevoke(
   } catch {
     throw new CliError(EXIT.unanalyzable, "revoke_build", ALLOWANCES.revokeBuild);
   }
-  return { xdr: envelope, token, spender, expirationLedger: latestLedger, note: ALLOWANCES.revokeNote };
+  return { xdr: envelope, token, spender, expirationLedger: 0, note: ALLOWANCES.revokeNote };
 }
 
 // ---------------------------------------------------------------- ScVal helpers
