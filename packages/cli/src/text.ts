@@ -101,6 +101,7 @@ const COMMANDS_HELP = `Commands
   contract <C...> Scan a deployed contract's WASM with the pinned scanner
   watch <G...>    Emit a JSON event whenever an account changes
   allowances <G...> List token allowances; optionally build an unsigned revoke
+  link [input]    Print a web playground link that repeats this check
   codes           List every finding and not-checked code
   help            Show this help
   version         Print the version`;
@@ -280,7 +281,16 @@ Run "sorosentinel help" for every option.`,
   authEntryNote: "An authorization entry is signed on its own, so its effects cannot be simulated here.",
 } as const;
 
-export const COMMANDS = ["check", "snapshot", "audit", "contract", "watch", "allowances", "codes", "help", "version"] as const;
+export const COMMANDS = ["check", "snapshot", "audit", "contract", "watch", "allowances", "link", "codes", "help", "version"] as const;
+
+/** `sorosentinel link` output. */
+export const LINK = {
+  badNetwork: "--network for a link must be public, testnet, futurenet or standalone.",
+  customNetwork:
+    "This transaction is signed for a custom network passphrase, which a playground link cannot carry. Check it with sorosentinel check instead.",
+  tooLong: (length: number, max: number) => `The link would be ${length} characters; the playground accepts at most ${max}.`,
+  note: "Opening this link repeats the check in your browser. The transaction is after the #, which browsers never send to a server.",
+} as const;
 
 /** `sorosentinel audit` output. Facts read from one ledger entry, never a judgment. */
 export const AUDIT = {

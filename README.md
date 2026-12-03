@@ -21,9 +21,9 @@ It is part of **SoroSentinel**, security tooling for the Stellar ecosystem. Soro
 | Where | How |
 |---|---|
 | In a browser | **[Open the playground](https://sorosentinel.github.io/Sorosentinel-guard/)**. Paste a transaction, or pick an example: a signer change hidden after 49 payments, a lookalike address, a secret key pasted by mistake. Everything runs in your browser and nothing is uploaded. |
-| In a terminal | `npx sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)). The CLI also has `audit`, `contract`, `allowances` and `watch`. The package builds and passes its install test in CI; the first npm release is pending, so until then run it from a clone with `node packages/cli/src/bin.ts`. |
+| In a terminal | `npx sorosentinel check -f tx.txt` ([CLI docs](packages/cli/README.md)). The CLI also has `audit`, `contract`, `allowances`, `watch` and `link`. The package builds and passes its install test in CI; the first npm release is pending, so until then run it from a clone with `node packages/cli/src/bin.ts`. |
 | From an AI assistant | `npx -p sorosentinel sorosentinel-mcp` runs the same checks as MCP tools ([below](#use-it-from-an-ai-agent-mcp)). |
-| In a wallet | Call `analyze()` before the signing prompt ([integrator guide](#wallet-integrator-guide)). |
+| In a wallet | Call `analyze()` before the signing prompt ([integrator guide](#wallet-integrator-guide)), or link users to a check with a [Check in SoroSentinel](packages/playground/README.md#check-in-sorosentinel-links) link. |
 | As a browser extension | Load `packages/extension` unpacked ([extension docs](packages/extension/README.md)). |
 
 [![30 seconds in the playground: a signer change after 49 payments, a lookalike address, and a secret key refused](media/playground-demo.jpg)](https://sorosentinel.github.io/Sorosentinel-guard/)
@@ -33,6 +33,10 @@ The clip uses only the playground's own example fixtures. Re-record it with
 (needs Python Playwright and ffmpeg).
 
 ## Watch it work
+
+[![A 26-second recording of the playground: a signer change found at operation 49 of 50, a lookalike address flagged against an address book, and a secret key refused](media/playground-demo.jpg)](media/playground-demo.mp4)
+
+The recording above is the real playground running the repository's own test fixtures. `packages/playground/scripts/record-demo.py` re-records it.
 
 [![A 23-second film: the word "safe" struck through, then a decoded transaction's findings panel, then the terms on Guard's own blocklist struck through one by one](media/sorosentinel-guard.jpg)](media/sorosentinel-guard.mp4)
 
