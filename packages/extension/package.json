@@ -1,0 +1,27 @@
+{
+  "name": "@sorosentinel/guard-extension",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Manifest V3 inspection companion for SoroSentinel Guard. Not published.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./render": "./src/browser/render.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@sorosentinel/cli": "workspace:*",
+    "@sorosentinel/guard-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@stellar/stellar-sdk": "17.4.0",
+    "rolldown": "1.2.13",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}

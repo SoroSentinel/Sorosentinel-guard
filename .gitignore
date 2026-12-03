@@ -1,2 +1,9 @@
 node_modules/
 replay/
+# The fetched replay set stays ignored; the committed offline smoke sample does not.
+!fixtures/replay/
+!fixtures/replay/**
+
+packages/extension/dist/
+packages/cli/dist/
+packages/playground/dist/
