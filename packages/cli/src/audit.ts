@@ -269,12 +269,12 @@ function subjectOf(s: AuditSigner): string {
   }
 }
 
-function thresholdsOf(entry: xdr.AccountEntry): AuditDocument["account"]["thresholds"] {
+export function thresholdsOf(entry: xdr.AccountEntry): AuditDocument["account"]["thresholds"] {
   const b = entry.thresholds.toBytes();
   return { master: b[0] ?? 0, low: b[1] ?? 0, medium: b[2] ?? 0, high: b[3] ?? 0 };
 }
 
-function signerOf(s: xdr.Signer): AuditSigner {
+export function signerOf(s: xdr.Signer): AuditSigner {
   const key = s.key;
   switch (key.type) {
     case "signerKeyTypeEd25519":
@@ -316,18 +316,18 @@ export function parseAuditAddress(raw: string): AuditDocument["address"] {
   throw new CliError(EXIT.usage, "invalid_address", AUDIT.invalidAddress(input.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 64)));
 }
 
-function accountKey(account: string): xdr.LedgerKey {
+export function accountKey(account: string): xdr.LedgerKey {
   return xdr.LedgerKey.account(
     new xdr.LedgerKeyAccount({ accountId: xdr.PublicKey.publicKeyTypeEd25519(StrKey.decodeEd25519PublicKey(account)) }),
   );
 }
 
-interface ParsedAsset {
+export interface ParsedAsset {
   label: string;
   asset: xdr.Asset;
 }
 
-function parseAsset(spec: string): ParsedAsset {
+export function parseAsset(spec: string): ParsedAsset {
   const colon = spec.indexOf(":");
   const code = colon === -1 ? "" : spec.slice(0, colon);
   const issuer = colon === -1 ? "" : spec.slice(colon + 1);
@@ -344,7 +344,7 @@ function parseAsset(spec: string): ParsedAsset {
   return { label: `${code}:${issuer}`, asset };
 }
 
-function trustlineKey(account: string, asset: xdr.Asset): xdr.LedgerKey {
+export function trustlineKey(account: string, asset: xdr.Asset): xdr.LedgerKey {
   return xdr.LedgerKey.trustline(
     new xdr.LedgerKeyTrustLine({
       accountId: xdr.PublicKey.publicKeyTypeEd25519(StrKey.decodeEd25519PublicKey(account)),
@@ -353,7 +353,7 @@ function trustlineKey(account: string, asset: xdr.Asset): xdr.LedgerKey {
   );
 }
 
-function assetLabel(asset: xdr.TrustLineAsset): string {
+export function assetLabel(asset: xdr.TrustLineAsset): string {
   switch (asset.type) {
     case "assetTypeNative":
       return "native";
