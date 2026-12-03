@@ -41,8 +41,13 @@ pinned `@stellar/stellar-sdk`.
 ```bash
 make package          # bundles into packages/cli/dist and checks the output
 make package-check    # packs it, installs the tarball in an empty folder, runs the binaries
-cd packages/cli/dist && npm pack     # → sorosentinel-<version>.tgz; upload it to a GitHub release as sorosentinel.tgz
 ```
+
+To release, bump `version` in `packages/cli/package.json` and `VERSION` in
+`src/check.ts` (the build fails if they differ), merge, then push a tag
+`cli-v<version>` on that commit. `.github/workflows/cli-release.yml` checks the
+tag matches, runs `make verify` and `make package-check`, and attaches
+`sorosentinel.tgz` with its SHA-256 to a new GitHub release marked latest.
 
 The build bundles the CLI, the MCP server and guard-core into plain ESM. It
 stops with an error if a `.ts` or workspace import is left over, if a file

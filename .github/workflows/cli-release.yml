@@ -1,0 +1,79 @@
+# Releases the `sorosentinel` CLI as `sorosentinel.tgz` on a GitHub release.
+# The npm registry is not used: users install from the release URL,
+#   npm install -g https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz
+#
+# To release: bump packages/cli/package.json "version" (and the CLI's VERSION,
+# which `make package` checks against it), merge, then push a tag
+# `cli-v<version>` on that commit. The tag must match the version, or the job
+# stops before building anything.
+name: cli-release
+
+on:
+  push:
+    tags: ["cli-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload the asset; nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # pnpm comes from package.json's packageManager field; corepack checks its sha512.
+      - run: corepack enable pnpm
+
+      - name: Tag matches the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p 'require("./packages/cli/package.json").version')
+          if [ "$TAG" != "cli-v$version" ]; then
+            echo "tag $TAG does not match packages/cli/package.json version $version (expected cli-v$version)" >&2
+            exit 1
+          fi
+
+      - run: make deps
+      - run: make verify
+      # Builds packages/cli/dist, packs it, installs the tarball in an empty
+      # folder and runs both binaries (secret refusal, MCP tools/list, no "safe").
+      - run: make package-check
+
+      - name: Pack
+        run: |
+          cd packages/cli/dist
+          npm pack --pack-destination "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP"/sorosentinel-*.tgz "$RUNNER_TEMP/sorosentinel.tgz"
+          sha256sum "$RUNNER_TEMP/sorosentinel.tgz" | cut -d' ' -f1 > "$RUNNER_TEMP/sha256"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          url="https://github.com/$REPO/releases/latest/download/sorosentinel.tgz"
+          {
+            echo "The \`sorosentinel\` command-line tool and MCP server, built from \`${GITHUB_SHA::7}\`. It installs from this release; the npm registry is not used."
+            echo
+            echo '```bash'
+            echo "npm install -g $url"
+            echo "sorosentinel check -f tx.txt"
+            echo '```'
+            echo
+            echo "Needs Node 22.12 or later. SHA-256 of \`sorosentinel.tgz\`: \`$(cat "$RUNNER_TEMP/sha256")\`"
+            echo
+            echo "\`make verify\` and \`make package-check\` passed in this run before upload. See CHANGELOG.md for what changed."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$RUNNER_TEMP/sorosentinel.tgz" \
+            --repo "$REPO" --title "sorosentinel CLI ${TAG#cli-v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" --latest --verify-tag
