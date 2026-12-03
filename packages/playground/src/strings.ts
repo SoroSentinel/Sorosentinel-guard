@@ -25,6 +25,10 @@ export const P = {
   bookHelp:
     "One address per line, with an optional label. Any address in the transaction that differs from one here but shares its first and last characters is marked as a lookalike. Kept in this tab only.",
   bookPlaceholder: "GABC…XYZ  Exchange deposit",
+  snapshotToggle: "Use Intel's signed snapshot",
+  snapshotToggleHelp:
+    "Downloads Intel's signed list of flagged accounts, assets and contracts, once per check, and verifies its signature against a key pinned in this page. Off by default; without it, counterparties are not looked up.",
+  snapshotUnavailable: "Not available yet: Intel has not published its snapshot signing key.",
   emptyResult: "Pick an example or paste a transaction, then choose Check.",
   working: "Checking…",
   shareNote: "The link in your address bar now reproduces this check. The transaction is in the part after #, which browsers never send to a server.",

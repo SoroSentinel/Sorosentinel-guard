@@ -24,8 +24,24 @@ extension's renderer.
 | sends what you paste anywhere | The page's CSP is `connect-src 'none'`, so the browser blocks every request. `test/text.test.ts` also fails if the source calls `fetch`, `XMLHttpRequest`, `WebSocket` or `sendBeacon`. |
 | shows a secret key | `classify()` refuses any valid `S…` seed before parsing; the key is not echoed and never goes into the share link. |
 | turns data into markup | Results are rendered by the extension's `render.ts`, which writes every value with `textContent`. |
-| says "safe" | Every string goes through Intel's blocklist and the "safe" lint, as the CLI and extension catalogs do. The page loads no snapshot, so its best status is `partial`, with counterparty checks listed under Not checked. |
+| says "safe" | Every string goes through Intel's blocklist and the "safe" lint, as the CLI and extension catalogs do. Without a snapshot the best status is `partial`, with counterparty checks listed under Not checked. |
 | treats an empty result as a pass | Empty input, a cut-off paste, an address instead of an envelope and a secret key each get their own message. A test runs every example and checks that it shows a visible state. |
+
+## Signed snapshot (opt-in)
+
+The page has a **Use Intel's signed snapshot** checkbox, off by default. When it
+is on, the page downloads Intel's signed snapshot once per check, verifies the
+signature against a key pinned in the page, and only then uses it; a failed
+download, a tampered file or a key mismatch leaves the result `partial` with a
+banner, never a clean result.
+
+The toggle stays disabled until `src/snapshot-config.ts` holds a pin. That
+needs two things first: Intel publishing its snapshot signing key, and a copy of
+the snapshot on a host that sends `Access-Control-Allow-Origin` (GitHub release
+assets, the CLI's default source, do not; a GitHub Pages copy can). Setting the
+config also requires widening the CSP's `connect-src` to exactly that one
+origin — `test/text.test.ts` enforces that the CSP and the config agree and
+allow nothing else. Until then `connect-src 'none'` stands.
 
 ## Share links
 
@@ -40,6 +56,7 @@ clears it. A wallet or dApp can link users straight to a check the same way.
 make playground                   # bundles into packages/playground/dist
 pnpm --filter @sorosentinel/guard-playground test
 python3 packages/playground/scripts/browser-check.py packages/playground/dist /tmp/shots   # optional, needs Playwright
+python3 packages/playground/scripts/record-demo.py packages/playground/dist                # re-record media/playground-demo.mp4 + poster
 ```
 
 `browser-check.py` serves `dist/`, clicks every example in light mode, dark mode

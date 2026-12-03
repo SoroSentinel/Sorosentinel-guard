@@ -3,7 +3,7 @@
 
 PNPM ?= pnpm
 
-.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify extension playground package package-check
+.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay replay-smoke bench verify extension playground package package-check
 
 deps:
 	$(PNPM) install --frozen-lockfile
@@ -32,9 +32,9 @@ INTEL_SCHEMAS_TAG ?= v0.1.0-next.0
 pin-schemas:
 	scripts/pin-intel-schemas.sh $(INTEL_SCHEMAS_TAG)
 
-# Regenerates fixtures/tx from packages/core/scripts/gen-fixtures.ts.
+# Regenerates fixtures (tx, auth entries, the offline replay sample).
 gen:
-	cd packages/core && node scripts/gen-fixtures.ts
+	cd packages/core && node scripts/gen-fixtures.ts && node scripts/gen-replay-sample.ts
 
 # Fails if committed fixtures differ from what the generator produces.
 fixtures-check: gen
@@ -45,7 +45,12 @@ fixtures-check: gen
 MAX_RATE ?= 0.02
 replay:
 	@test -n "$(FILE)" || { echo "usage: make replay FILE=<txs.jsonl> [MAX_RATE=0.02] [ANALYZE_AS_OF=<ISO time>]"; exit 2; }
-	cd packages/core && node scripts/replay.ts "$(abspath $(FILE))" --max-unanalyzable-rate $(MAX_RATE) $(if $(ANALYZE_AS_OF),--analyze --as-of $(ANALYZE_AS_OF))
+	cd packages/core && node scripts/replay.ts "$(abspath $(FILE))" --max-unanalyzable-rate $(MAX_RATE) $(if $(ANALYZE_AS_OF),--as-of $(ANALYZE_AS_OF))
+
+# S2 phase 1 smoke: the committed 200-transaction sample, decoded and analyzed
+# offline. Fails above the PRD's 2% unanalyzable threshold.
+replay-smoke:
+	cd packages/core && node scripts/replay.ts ../../fixtures/replay/smoke-200.jsonl --max-unanalyzable-rate 0.02
 
 # PRD §7 latency: make bench [N=200] [RPC=https://endpoint]. The RPC path is opt-in
 # because it egresses to the endpoint; without it only the local path is measured.
