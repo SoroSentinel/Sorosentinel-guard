@@ -36,7 +36,8 @@ export interface ExportedTx {
   hash: string;
   envelope_xdr: string;
   ledger: number;
-  network_passphrase: string;
+  /** The validated network label, never the endpoint's raw passphrase. */
+  network: "public" | "testnet";
 }
 
 interface Summary {
@@ -159,9 +160,6 @@ async function main(argv: readonly string[]): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  // Export the canonical constant for the validated network, not the string the
-  // endpoint returned.
-  const exportedPassphrase = PASSPHRASES[label];
   const latest = (await server.getLatestLedger()).sequence;
   const start = opts.fromLedger ?? Math.max(1, latest - opts.ledgers);
 
@@ -193,7 +191,7 @@ async function main(argv: readonly string[]): Promise<void> {
         stopped = "max_bytes";
         break;
       }
-      fetched.push({ hash: tx.txHash, envelope_xdr: xdr, ledger: tx.ledger, network_passphrase: exportedPassphrase });
+      fetched.push({ hash: tx.txHash, envelope_xdr: xdr, ledger: tx.ledger, network: label });
       fetchedBytes += xdr.length;
     }
     if (res.cursor === "") {

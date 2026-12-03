@@ -134,7 +134,12 @@ function parseLine(line: string, fallback: string | undefined): ParsedLine | nul
   if (typeof v !== "object" || v === null) return null;
   const r = v as Record<string, unknown>;
   const xdr = typeof r.envelope_xdr === "string" ? r.envelope_xdr : typeof r.xdr === "string" ? r.xdr : null;
-  const passphrase = typeof r.network_passphrase === "string" ? r.network_passphrase : fallback;
+  const passphrase =
+    typeof r.network_passphrase === "string"
+      ? r.network_passphrase
+      : typeof r.network === "string" && r.network in NETWORKS
+        ? NETWORKS[r.network as ReplayNetwork]
+        : fallback;
   const ledger = Number.isSafeInteger(r.ledger) && (r.ledger as number) >= 1 ? (r.ledger as number) : undefined;
   if (xdr === null || passphrase === undefined) return null;
   return ledger === undefined ? { xdr, passphrase } : { xdr, passphrase, ledger };

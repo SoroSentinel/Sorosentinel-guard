@@ -66,6 +66,13 @@ describe("replay harness (E2)", () => {
     expect(replay(fixtureLines("benign")).ledgerRange).toBeNull();
   });
 
+  it("accepts the network label export-rpc-txs writes, with no passphrase", () => {
+    const { xdr } = JSON.parse(readFileSync(new URL("benign/payment_native.json", FIXTURES), "utf8")) as { xdr: string };
+    const s = replay([JSON.stringify({ hash: "c".repeat(64), envelope_xdr: xdr, ledger: 7, network: "public" })]);
+    expect(s.decoded).toBe(1);
+    expect(s.unanalyzable).toBe(0);
+  });
+
   it("falls back to --network when a line carries no passphrase, and refuses neither", () => {
     const { xdr } = JSON.parse(readFileSync(new URL("benign/payment_native.json", FIXTURES), "utf8")) as { xdr: string };
     const line = JSON.stringify({ envelope_xdr: xdr });
