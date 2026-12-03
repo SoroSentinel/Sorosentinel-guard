@@ -39,13 +39,17 @@ export const P = {
   },
   /** Replaces the extension's hints, which point at its Settings tab. Keyed by not-checked code. */
   notCheckedHints: {
-    "NC-COUNTERPARTY-SIGNALS": "From a terminal: npx sorosentinel check --snapshot <file> --pin <id>=<key>",
+    "NC-COUNTERPARTY-SIGNALS": "From a terminal: sorosentinel check --snapshot <file> --pin <id>=<key>",
     "NC-SIMULATION": "This page makes no RPC call, so invocations are never simulated. The CLI simulates with --rpc <https url>.",
     "NC-MEMO-REQUIRED": "This page makes no RPC call, so the destinations' data entries were not read. The CLI reads them with --rpc <https url>.",
   },
   terminalHeading: "Same checks from a terminal",
-  terminalCommands: ["npx sorosentinel check -f tx.txt", "pbpaste | npx sorosentinel check --json"],
-  terminalNote: "The CLI adds account audits, contract scans, allowance checks and an MCP server for AI assistants.",
+  terminalCommands: [
+    "npm install -g https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest/download/sorosentinel.tgz",
+    "sorosentinel check -f tx.txt",
+    "pbpaste | sorosentinel check --json",
+  ],
+  terminalNote: "The first line installs the CLI from its GitHub release (it is not on the npm registry). The CLI adds account audits, contract scans, allowance checks and an MCP server for AI assistants.",
   links: {
     source: "Source on GitHub",
     cli: "CLI documentation",
