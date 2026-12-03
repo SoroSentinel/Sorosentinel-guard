@@ -66,11 +66,12 @@ make verify
 | `make verify` | Strict typecheck, tests, fixtures-up-to-date check, extension build and tests |
 | `make test` | Vitest |
 | `make extension` | Typecheck, bundle and test the browser extension (`packages/extension/dist`) |
-| `make gen` | Regenerate `fixtures/tx` (never edit fixtures by hand) |
-| `make replay FILE=txs.jsonl` | Decode a file of transactions and print aggregate stats |
+| `make gen` | Regenerate `fixtures/` (never edit fixtures by hand) |
+| `make replay FILE=txs.jsonl` | Decode and analyze a file of transactions and print aggregate stats: unanalyzable count and reasons, findings per code, p50/p95 `analyze` latency, ledger range and SDK version |
+| `make replay-smoke` | Run the committed 200-transaction offline sample (`fixtures/replay/smoke-200.jsonl`); fails above the PRD's 2% unanalyzable rate. Also a CI job |
 | `make bench` | Measure `analyze` latency against the PRD §7 targets (local path only, no network) |
 | `make bench RPC=https://…` | Also measure the end-to-end path with RPC simulation; sends invocation envelopes to that endpoint |
-| `node packages/core/scripts/export-rpc-txs.ts --url …` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`) |
+| `node packages/core/scripts/export-rpc-txs.ts --url … [--seed N]` | Export recent transactions from an RPC endpoint for `make replay` (writes the gitignored `replay/`); a fixed ledger window plus `--seed` reproduces the same sample |
 
 ## Use it from an AI agent (MCP)
 

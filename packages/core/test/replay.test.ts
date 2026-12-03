@@ -49,4 +49,37 @@ describe("replay harness (E2)", () => {
   it("handles empty input", () => {
     expect(replay([]).unanalyzableRate).toBe(0);
   });
+
+  it("accepts the replay-set shape and reports the ledger range", () => {
+    const { xdr, network_passphrase } = JSON.parse(readFileSync(new URL("benign/payment_native.json", FIXTURES), "utf8")) as {
+      xdr: string;
+      network_passphrase: string;
+    };
+    const lines = [
+      JSON.stringify({ hash: "a".repeat(64), envelope_xdr: xdr, ledger: 120, network_passphrase }),
+      JSON.stringify({ hash: "b".repeat(64), envelope_xdr: xdr, ledger: 240, network_passphrase }),
+    ];
+    const s = replay(lines);
+    expect(s.total).toBe(2);
+    expect(s.decoded).toBe(2);
+    expect(s.ledgerRange).toEqual([120, 240]);
+    expect(replay(fixtureLines("benign")).ledgerRange).toBeNull();
+  });
+
+  it("falls back to --network when a line carries no passphrase, and refuses neither", () => {
+    const { xdr } = JSON.parse(readFileSync(new URL("benign/payment_native.json", FIXTURES), "utf8")) as { xdr: string };
+    const line = JSON.stringify({ envelope_xdr: xdr });
+    expect(replay([line]).unanalyzableByReason).toEqual({ bad_input_line: 1 });
+    const s = replay([line], { network: "public" });
+    expect(s.decoded).toBe(1);
+    expect(s.unanalyzable).toBe(0);
+  });
+
+  it("counts findings per code and measures offline latency", () => {
+    const s = replay(fixtureLines("benign"));
+    expect(s.findings["G-SIGNER-ADDED"] ?? 0).toBeGreaterThan(0);
+    expect(s.latencyMs.p50).not.toBeNull();
+    expect(s.latencyMs.p95).not.toBeNull();
+    expect(s.sdkVersion).toMatch(/^\d+\.\d+\.\d+/);
+  });
 });

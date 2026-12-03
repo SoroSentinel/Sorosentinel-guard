@@ -1,11 +1,18 @@
 // Experiment E2 input: export recent transactions from a configured Stellar RPC
 // endpoint into the JSON Lines file `make replay` consumes.
-// Run: node packages/core/scripts/export-rpc-txs.ts --url https://soroban-testnet.stellar.org
+// Run: node packages/core/scripts/export-rpc-txs.ts --url https://soroban-testnet.stellar.org [--seed 7]
 //
-// Writes public envelope XDR only. The default path is gitignored and no
-// transaction file is ever committed. The summary prints counts only: the
-// network is validated against the two known passphrases and refused if
-// unknown, but never echoed, and no address, hash or transaction content is.
+// Writes public envelope XDR, the transaction hash and its ledger only. The
+// default path is gitignored and no transaction file is ever committed. The
+// summary prints counts only: the network is validated against the two known
+// passphrases and refused if unknown, but never echoed, and no address, hash or
+// transaction content is.
+//
+// Reproducibility: a run is pinned by --url plus the ledger window
+// (--from-ledger / --ledgers). With --seed, `--count` transactions are selected
+// from the whole window by a seeded reservoir sample, so the same window and
+// seed over the same endpoint data select the same set. Without --seed the
+// first `--count` transactions in ledger order are kept, as before.
 import { mkdirSync, writeFileSync } from "node:fs";
 
 import { Server } from "@stellar/stellar-sdk/rpc";
@@ -15,18 +22,21 @@ const PAGE_LIMIT = 100;
 const MAX_PAGES = 500;
 const MAX_TOTAL_BYTES = 256 << 20;
 
-// Fixed JSONL framing per record: `{"xdr":"","network_passphrase":""}` plus a
-// newline is 35 bytes, and the two known passphrases are 33 and 46 characters.
-// Counted as a constant so nothing in the summary is derived from the value the
-// endpoint reports for its network.
-const RECORD_FRAME_BYTES = 35 + 64;
-
 interface Options {
   url: string;
   out: string | URL;
   count: number;
   ledgers: number;
   fromLedger?: number;
+  /** Reservoir-sample `count` transactions deterministically from the window. */
+  seed?: number;
+}
+
+export interface ExportedTx {
+  hash: string;
+  envelope_xdr: string;
+  ledger: number;
+  network_passphrase: string;
 }
 
 interface Summary {
@@ -36,6 +46,7 @@ interface Summary {
   pages: number;
   bytes: number;
   stopped: "count" | "exhausted" | "max_pages" | "max_bytes";
+  seed: number | null;
 }
 
 type NetworkLabel = "testnet" | "public" | "unknown";
@@ -47,7 +58,7 @@ export function networkLabel(passphrase: string): NetworkLabel {
 }
 
 const USAGE =
-  "usage: export-rpc-txs.ts --url <https rpc endpoint> [--count 10000] [--ledgers 500] [--from-ledger N] [--out replay/rpc-txs.jsonl]";
+  "usage: export-rpc-txs.ts --url <https rpc endpoint> [--count 10000] [--ledgers 500] [--from-ledger N] [--seed N] [--out replay/rpc-txs.jsonl]";
 
 export function parseArgs(argv: readonly string[]): Options | null {
   const opts: Partial<Options> = { count: 10_000, ledgers: 500, out: DEFAULT_OUT };
@@ -71,6 +82,9 @@ export function parseArgs(argv: readonly string[]): Options | null {
       case "--from-ledger":
         opts.fromLedger = positiveInt(value);
         break;
+      case "--seed":
+        opts.seed = uint32(value);
+        break;
       default:
         return null;
     }
@@ -84,6 +98,36 @@ function positiveInt(value: string): number {
   const n = Number(value);
   if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`expected a positive integer, got ${value}`);
   return n;
+}
+
+function uint32(value: string): number {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 0 || n > 0xffff_ffff) throw new Error(`expected an integer in 0..4294967295, got ${value}`);
+  return n;
+}
+
+/**
+ * Deterministic reservoir sample (Algorithm R) over an in-memory window, using
+ * xorshift32. The result preserves reservoir order, which depends only on the
+ * seed and the input order, so the same seed and window reproduce the same set.
+ */
+export function sampleDeterministic<T>(items: readonly T[], n: number, seed: number): T[] {
+  if (n >= items.length) return [...items];
+  let x = (seed >>> 0) || 0x9e37_79b9;
+  const next = (): number => {
+    x ^= x << 13;
+    x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    x >>>= 0;
+    return x / 0x1_0000_0000;
+  };
+  const out = items.slice(0, n);
+  for (let i = n; i < items.length; i++) {
+    const j = Math.floor(next() * (i + 1));
+    if (j < n) out[j] = items[i] as T;
+  }
+  return out;
 }
 
 function parentOf(out: string | URL): string | URL {
@@ -112,17 +156,16 @@ async function main(argv: readonly string[]): Promise<void> {
   const latest = (await server.getLatestLedger()).sequence;
   const start = opts.fromLedger ?? Math.max(1, latest - opts.ledgers);
 
-  // Envelope XDR only, until the one write that adds the passphrase.
-  const envelopes: string[] = [];
-  let written = 0;
-  let bytes = 0;
+  const fetched: ExportedTx[] = [];
+  let fetchedBytes = 0;
+  // With a seed the whole window must be seen before sampling; without one the
+  // first `count` transactions are kept.
+  const keepAtMost = opts.seed === undefined ? opts.count : Number.POSITIVE_INFINITY;
   let pages = 0;
-  let low = start;
-  let high = start;
   let cursor: string | undefined;
   let stopped: Summary["stopped"] = "exhausted";
 
-  for (; pages < MAX_PAGES && written < opts.count; pages++) {
+  for (; pages < MAX_PAGES && fetched.length < keepAtMost; pages++) {
     const res =
       cursor === undefined
         ? await server.getTransactions({ startLedger: start, pagination: { limit: PAGE_LIMIT } })
@@ -132,45 +175,49 @@ async function main(argv: readonly string[]): Promise<void> {
       break;
     }
     for (const tx of res.transactions) {
-      if (written >= opts.count) {
+      if (fetched.length >= keepAtMost) {
         stopped = "count";
         break;
       }
       const xdr = tx.envelopeXdr.toXdr("base64");
-      if (bytes + xdr.length + RECORD_FRAME_BYTES > MAX_TOTAL_BYTES) {
+      if (fetchedBytes + xdr.length > MAX_TOTAL_BYTES) {
         stopped = "max_bytes";
         break;
       }
-      envelopes.push(xdr);
-      written++;
-      bytes += xdr.length + RECORD_FRAME_BYTES;
-      low = Math.min(low, tx.ledger);
-      high = Math.max(high, tx.ledger);
+      fetched.push({ hash: tx.txHash, envelope_xdr: xdr, ledger: tx.ledger, network_passphrase: passphrase });
+      fetchedBytes += xdr.length;
     }
     if (res.cursor === "") {
-      stopped = written >= opts.count ? "count" : "exhausted";
+      stopped = fetched.length >= opts.count ? "count" : "exhausted";
       break;
     }
     cursor = res.cursor;
-    if (written >= opts.count) stopped = "count";
+    if (fetched.length >= keepAtMost) stopped = "count";
   }
   if (pages >= MAX_PAGES && stopped !== "count") stopped = "max_pages";
 
+  const selected = opts.seed === undefined ? fetched : sampleDeterministic(fetched, opts.count, opts.seed);
+  let low = Number.POSITIVE_INFINITY;
+  let high = 0;
+  for (const tx of selected) {
+    low = Math.min(low, tx.ledger);
+    high = Math.max(high, tx.ledger);
+  }
+  const body = selected.map((tx) => `${JSON.stringify(tx)}\n`).join("");
+
   mkdirSync(parentOf(opts.out), { recursive: true });
-  writeFileSync(
-    opts.out,
-    envelopes.map((xdr) => `${JSON.stringify({ xdr, network_passphrase: passphrase })}\n`).join(""),
-  );
+  writeFileSync(opts.out, body);
   const summary: Summary = {
     requested: opts.count,
-    written,
-    ledgerRange: [low, high],
+    written: selected.length,
+    ledgerRange: [Number.isFinite(low) ? low : 0, high],
     pages,
-    bytes,
+    bytes: body.length,
     stopped,
+    seed: opts.seed ?? null,
   };
   console.log(JSON.stringify(summary, null, 2));
-  if (written === 0) {
+  if (selected.length === 0) {
     console.error("export-rpc-txs: no transactions exported");
     process.exitCode = 1;
   }
