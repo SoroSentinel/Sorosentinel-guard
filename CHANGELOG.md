@@ -4,6 +4,8 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Playground: opt-in "Use Intel's signed snapshot" toggle (off by default, BUILD_PLAN_SOLID S1.5). When on and a pin is configured, the page downloads the signed snapshot once per check and Guard verifies its signature against the pinned key; a failed download, tampered file or key mismatch stays `partial` with a banner. The toggle renders disabled until `src/snapshot-config.ts` holds a pin, and the CSP rule in `test/text.test.ts` requires `connect-src 'none'` unless the config names exactly one origin.
+
 - Experiment E2 output now measures the checks: `replay.ts` also prints findings per code, p50/p95 offline `analyze` latency, the input ledger range and the SDK version, and accepts the replay-set shape `{hash, envelope_xdr, ledger}` (BUILD_PLAN_SOLID S2 phase 1, steps 1–2). `export-rpc-txs.ts` records `hash` and `ledger` and takes `--seed` for a reproducible reservoir sample. `make replay-smoke` runs a committed 200-transaction offline sample (synthetic test-key fixtures, not a network capture) in its own CI job and fails above the PRD's 2% unanalyzable rate. `docs/measurements.md` is not included: it needs the G4 review first.
 
 - 30-second playground clip (`media/playground-demo.mp4` + poster), recorded from the built page by `packages/playground/scripts/record-demo.py` (Playwright + ffmpeg, no new dependency) and embedded under README "Try it". The script fails instead of saving a clip if the page or an example renders nothing (BUILD_PLAN_SOLID S4).
