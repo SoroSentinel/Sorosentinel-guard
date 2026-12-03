@@ -15,8 +15,21 @@ export {
 } from "./check.ts";
 export type { CheckBook, CheckRequest, CheckRun, CheckSnapshot, FailOn, XdrClassified } from "./check.ts";
 
-export { parseBook } from "./addressbook.ts";
-export type { AddressBookReport, BookEntry } from "./addressbook.ts";
-export { containsSecretSeed } from "./input.ts";
+export { addressesOf, checkBook, parseBook } from "./addressbook.ts";
+export type { AddressBookReport, AddressMatch, BookEntry } from "./addressbook.ts";
+export { classify, containsSecretSeed, identifyOtherXdr } from "./input.ts";
+export type { Classified, InputSource, Sep7Context } from "./input.ts";
 export { checkEndpoint } from "./endpoint.ts";
-export { T as CLI_TEXT } from "./text.ts";
+export { parsePins } from "./snapshot.ts";
+export { networkName } from "./network.ts";
+export { amount, assetLabel } from "./render.ts";
+export {
+  FINDING_DESCRIPTION,
+  NOT_CHECKED_DESCRIPTION,
+  SEVERITY_LABEL,
+  SNAPSHOT_HINT,
+  SNAPSHOT_LABEL,
+  STATUS_LABEL,
+  STATUS_NOTE,
+  T as CLI_TEXT,
+} from "./text.ts";

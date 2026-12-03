@@ -1,2 +1,4 @@
 node_modules/
 replay/
+
+packages/extension/dist/

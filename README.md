@@ -39,6 +39,10 @@ Data flows Scan → Intel → signed snapshot/API → Guard. The repos only talk
 
 Phase 1 complete in code. `analyze()` / `analyzeAsync()` decode exactly the signed bytes, derive per-account balance and account effects (worst case first), simulate Soroban calls through a caller-supplied RPC endpoint, verify Intel's signed snapshot and look up counterparties — or ask Intel's read API when no snapshot settled them — and report findings: G-ACCOUNT-CONTROL, G-SIGNER-ADDED, G-NO-EXPIRY, G-NETWORK-UNKNOWN, G-MEMO-REQUIRED, G-DEST-FLAGGED, G-TRUST-FLAGGED, G-CONTRACT-FLAGGED. Findings carry facts only until their wording is counsel-approved. Experiment E2 has run over 12,000 real mainnet transactions and 12,000 testnet ones: all decoded, none `unanalyzable`. Not yet: the Protocol 30 SDK upgrade, and E2's benign-warning rate, which needs the labeled corpus.
 
+## Browser extension
+
+`packages/extension` is a Manifest V3 companion that **inspects, never intercepts**. Paste a transaction, a `web+stellar:tx` link or JSON with an `xdr` field — or right-click one — and it shows the same analysis as the CLI through Guard. It never signs or submits, asks for no host permission by default, sends no telemetry, and refuses `S…` seeds without echoing them. The address book stays in `chrome.storage.local`; the only optional egress is a signed snapshot from an https host you allow, and a stale or unverifiable snapshot reads as "protection data stale", never as safety. Build it with `make extension` and load `packages/extension/dist` unpacked; see [packages/extension/README.md](packages/extension/README.md) for the permission model and every input/error state.
+
 ## Quick start
 
 Prerequisites: Node.js 22.12+ and pnpm 10.34.7 (`corepack enable pnpm` installs the pinned, hash-checked version).
@@ -52,8 +56,9 @@ make verify
 
 | Command | What it does |
 |---|---|
-| `make verify` | Strict typecheck, tests, fixtures-up-to-date check |
+| `make verify` | Strict typecheck, tests, fixtures-up-to-date check, extension build and tests |
 | `make test` | Vitest |
+| `make extension` | Typecheck, bundle and test the browser extension (`packages/extension/dist`) |
 | `make gen` | Regenerate `fixtures/tx` (never edit fixtures by hand) |
 | `make replay FILE=txs.jsonl` | Decode a file of transactions and print aggregate stats |
 | `make bench` | Measure `analyze` latency against the PRD §7 targets (local path only, no network) |

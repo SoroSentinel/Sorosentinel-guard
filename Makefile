@@ -3,7 +3,7 @@
 
 PNPM ?= pnpm
 
-.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify
+.PHONY: deps fmt lint test test-contract gen fixtures-check schemas-check pin-schemas replay bench verify extension
 
 deps:
 	$(PNPM) install --frozen-lockfile
@@ -53,4 +53,9 @@ N ?= 200
 bench:
 	cd packages/core && node scripts/bench.ts --n $(N) $(if $(RPC),--rpc "$(RPC)",)
 
-verify: lint test test-contract fixtures-check
+verify: lint test test-contract fixtures-check extension
+
+# Manifest V3 extension: typecheck, bundle, tests, and the checks the bundler
+# makes on its own output (no eval, no remote code, strict CSP).
+extension:
+	cd packages/extension && $(PNPM) run typecheck && $(PNPM) run build && $(PNPM) run test
