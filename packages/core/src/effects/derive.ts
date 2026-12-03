@@ -20,7 +20,8 @@ const MAX_WEIGHT = 255;
 
 /**
  * Derives effects per affected account: balance changes (the fee, payment,
- * createAccount, both path payments) and account changes (changeTrust,
+ * createAccount, both path payments, the three offer operations,
+ * createClaimableBalance) and account changes (changeTrust,
  * setOptions, accountMerge). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
@@ -119,14 +120,30 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       // The entire native balance moves; its amount is unknown without ledger data,
       // so it is a merge effect, not a balance effect.
       return changes([{ kind: "merge", operationIndex: index, account: source, destination: accountRef(body.destination).account }]);
-    case "manageSellOffer":
-    case "createPassiveSellOffer":
+    case "manageSellOffer": {
+      const op = body.manageSellOfferOp;
+      return sellOffer(source, op.selling, op.buying, op.amount, op.price, op.offerId);
+    }
+    case "createPassiveSellOffer": {
+      const op = body.createPassiveSellOfferOp;
+      // A passive offer has no offer id and can't be a delete.
+      return sellOffer(source, op.selling, op.buying, positive(op.amount), op.price, null);
+    }
+    case "manageBuyOffer":
+      return buyOffer(body.manageBuyOfferOp, source);
+    case "createClaimableBalance": {
+      // The amount leaves the source now and sits in a claimable balance; no
+      // claimant's balance changes until a later claim. The reserve per
+      // claimant is locked, not spent, so it is not a balance change.
+      const op = body.createClaimableBalanceOp;
+      if (op.claimants.length === 0) throw new InvalidOperation("claimable balance without claimants");
+      const amount = positive(op.amount);
+      return balances([{ account: source, asset: assetKey(op.asset), min: -amount, max: -amount }]);
+    }
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "manageBuyOffer":
-    case "createClaimableBalance":
     case "claimClaimableBalance":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
@@ -143,6 +160,65 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     default:
       return assertNever(body);
   }
+}
+
+/**
+ * Sell offer (manageSellOffer, createPassiveSellOffer). Over the offer's life
+ * the source sells at most `amount` of `selling`, and receives an amount of
+ * `buying` from nothing (never filled) to an unbounded maximum (crossing a
+ * better-priced offer pays more than the limit price). The offer may rest on
+ * the order book and fill after this transaction; the bounds cover that too.
+ * Amount 0 with an offer id deletes that offer: no balance changes.
+ */
+function sellOffer(
+  source: string,
+  selling: xdr.Asset,
+  buying: xdr.Asset,
+  amount: bigint,
+  price: xdr.Price,
+  offerId: bigint | null,
+): OperationEffects {
+  const { sell, buy } = offerAssets(selling, buying, price);
+  if (amount < 0n || (offerId !== null && offerId < 0n)) throw new InvalidOperation("negative offer amount or id");
+  if (amount === 0n) {
+    if (offerId === null || offerId === 0n) throw new InvalidOperation("zero amount on a new offer");
+    return balances([]);
+  }
+  return balances([
+    { account: source, asset: sell, min: -amount, max: 0n },
+    { account: source, asset: buy, min: 0n, max: null },
+  ]);
+}
+
+/**
+ * Buy offer. The source receives at most `buyAmount` of `buying` and pays at
+ * most `buyAmount × price` of `selling`, plus a 1% margin: when an offer
+ * crosses, rounding may favour the offer already on the book by up to 1% of
+ * the price (CAP-0004). TODO(verify): the exact bound; the margin keeps the
+ * worst case an over-estimate rather than an under-estimate.
+ */
+function buyOffer(op: xdr.ManageBuyOfferOp, source: string): OperationEffects {
+  const { sell, buy } = offerAssets(op.selling, op.buying, op.price);
+  if (op.buyAmount < 0n || op.offerId < 0n) throw new InvalidOperation("negative offer amount or id");
+  if (op.buyAmount === 0n) {
+    if (op.offerId === 0n) throw new InvalidOperation("zero amount on a new offer");
+    return balances([]);
+  }
+  const num = op.buyAmount * BigInt(op.price.n) * 101n;
+  const den = BigInt(op.price.d) * 100n;
+  const maxSell = (num + den - 1n) / den;
+  return balances([
+    { account: source, asset: sell, min: -maxSell, max: 0n },
+    { account: source, asset: buy, min: 0n, max: op.buyAmount },
+  ]);
+}
+
+function offerAssets(selling: xdr.Asset, buying: xdr.Asset, price: xdr.Price): { sell: string; buy: string } {
+  if (price.n <= 0 || price.d <= 0) throw new InvalidOperation("non-positive offer price");
+  const sell = assetKey(selling);
+  const buy = assetKey(buying);
+  if (sell === buy) throw new InvalidOperation("offer buys and sells the same asset");
+  return { sell, buy };
 }
 
 function changeTrust(op: xdr.ChangeTrustOp, source: string, index: number): OperationEffects | null {
