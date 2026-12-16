@@ -74,6 +74,12 @@ export interface AnalyzeContext {
    * transaction, its XDR or its hash.
    */
   intel?: IntelApiConfig;
+  /**
+   * Signers the caller already expects (multisig managers, known rotations).
+   * `G-SIGNER-ADDED` is suppressed for these, so alert fatigue stays low;
+   * unknown signers are still flagged. Empty/absent keeps the default behavior.
+   */
+  trustedSigners?: readonly string[];
 }
 
 /**
@@ -388,7 +394,9 @@ function statusOf(notChecked: readonly NotChecked[], findings: readonly Finding[
 
 function ruleContext(ctx: AnalyzeContext): RuleContext {
   const ms = ctx.asOf?.getTime();
-  return ms === undefined || !Number.isFinite(ms) ? {} : { asOf: BigInt(Math.floor(ms / 1000)) };
+  const base: RuleContext = ms === undefined || !Number.isFinite(ms) ? {} : { asOf: BigInt(Math.floor(ms / 1000)) };
+  if (ctx.trustedSigners !== undefined) base.trustedSigners = [...ctx.trustedSigners];
+  return base;
 }
 
 export type { CounterpartyHit };

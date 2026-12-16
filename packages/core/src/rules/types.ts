@@ -10,6 +10,8 @@ export interface RuleContext {
   hits?: CounterpartyHit[];
   /** Destinations whose SEP-29 data entry requires a memo. Absent when they were not read. */
   memoRequired?: ReadonlySet<string>;
+  /** Signers the caller already expects; `G-SIGNER-ADDED` is suppressed for these. */
+  trustedSigners?: readonly string[];
 }
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
