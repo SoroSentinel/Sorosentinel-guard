@@ -1,0 +1,24 @@
+{
+  "name": "upload_wasm",
+  "description": "InvokeHostFunction uploading raw WASM bytecode",
+  "network_passphrase": "Test SDF Network ; September 2015",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAAGQAAAAAB1vNFgAAAAEAAAAAat/pgAAAAABq3+qsAAAAAAAAAAEAAAAAAAAAGAAAAAIAAAAIAGFzbQEAAAAAAAAAAAAAAAAAAAG0D29cAAAAQDNS36yjmZvZCtE9Usq2sH8Ucjurkau34cT3+LrhewHJnhmdpgeiCN04CEL4avzCsqxfa+CKPAzA++yWcPEwYAo=",
+  "expected": {
+    "envelope": "tx",
+    "network": "testnet",
+    "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "time_bounds": {
+      "min": "1793059200",
+      "max": "1793059500"
+    },
+    "memo_type": "none",
+    "operations": [
+      {
+        "type": "invokeHostFunction",
+        "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "has_own_source": false
+      }
+    ],
+    "tx_hash": "db4a1bbe0f485de47fb0795a34182211fe540f270febb6bbac8ac53159a080f8"
+  }
+}

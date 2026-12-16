@@ -1,0 +1,24 @@
+{
+  "name": "far_future_expiry",
+  "description": "Transaction whose upper time bound is more than 30 days out",
+  "network_passphrase": "Public Global Stellar Network ; September 2015",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAAGQAAAAAB1vNFgAAAAEAAAAAat/pgAAAAABrCMgAAAAAAAAAAAEAAAAAAAAAAQAAAACBOXcOqH0XX1ajVGbDTH7My42KkbTuN6Jd9g9bj8mzlAAAAAAAAAAAAJiWgAAAAAAAAAABtA9vXAAAAEBofaOF38yoNokQ33d3w32d62X18aXfnAD3Dd1SkS4CS35s8nBkbL19MpG2bMvvzeMmR0cECwwC4Mx4X3nl2VEI",
+  "expected": {
+    "envelope": "tx",
+    "network": "public",
+    "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "time_bounds": {
+      "min": "1793059200",
+      "max": "1795737600"
+    },
+    "memo_type": "none",
+    "operations": [
+      {
+        "type": "payment",
+        "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "has_own_source": false
+      }
+    ],
+    "tx_hash": "6f50419e45e961fad01e5a63fae6fd695cbd7583e9e6b27879d38bbd6b31937f"
+  }
+}

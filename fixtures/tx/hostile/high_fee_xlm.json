@@ -1,0 +1,24 @@
+{
+  "name": "high_fee_xlm",
+  "description": "Transaction whose fee exceeds 100 XLM",
+  "network_passphrase": "Public Global Stellar Network ; September 2015",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXEGQqwAAAAAAB1vNFgAAAAEAAAAAat/pgAAAAABq3+qsAAAAAAAAAAEAAAAAAAAAAQAAAACBOXcOqH0XX1ajVGbDTH7My42KkbTuN6Jd9g9bj8mzlAAAAAAAAAAAAJiWgAAAAAAAAAABtA9vXAAAAECpFs5xM+swltJiFWBIlEthtjb25kIIEIObKPfq/LzqHzpju6u+xcV6imq8M0hB5Cv8H8r3mbL8x1l7RWUFUoYE",
+  "expected": {
+    "envelope": "tx",
+    "network": "public",
+    "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "time_bounds": {
+      "min": "1793059200",
+      "max": "1793059500"
+    },
+    "memo_type": "none",
+    "operations": [
+      {
+        "type": "payment",
+        "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "has_own_source": false
+      }
+    ],
+    "tx_hash": "8b9e251ee5e16ba77de017a7bd36eb3f05ceb1d4b0d7203ec02a16ddb2812190"
+  }
+}

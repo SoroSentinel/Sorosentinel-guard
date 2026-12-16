@@ -59,6 +59,7 @@ const OPTIONS = {
   offline: { type: "boolean" },
   "fail-on": { type: "string" },
   json: { type: "boolean" },
+  format: { type: "string" },
   color: { type: "boolean" },
   "no-color": { type: "boolean" },
   file: { type: "string", short: "f" },
@@ -113,7 +114,7 @@ async function run(io: Io): Promise<number> {
 
   if (values["help"] === true || command === "help") return print(io, T.usage + "\n");
   if (command === "version") return print(io, `sorosentinel ${VERSION}\n`);
-  if (command === "codes") return codes(io, values["json"] === true);
+  if (command === "codes") return codes(io, values["json"] === true, typeof values["format"] === "string" ? values["format"] : undefined);
   if (command === "snapshot") return snapshot(io, values, positionals);
   if (command === "audit") return audit(io, values, positionals);
   if (command === "contract") return contract(io, values, positionals);
@@ -668,11 +669,19 @@ async function snapshot(io: Io, values: Values, positionals: string[]): Promise<
 
 // ---------------------------------------------------------------- codes
 
-function codes(io: Io, json: boolean): number {
+function codes(io: Io, json: boolean, format: string | undefined): number {
   const findings = Object.entries(FINDING_DESCRIPTION) as [string, string][];
   const notChecked = Object.entries(NOT_CHECKED_DESCRIPTION) as [string, string][];
   if (json) {
     io.out(jsonify(codesDocument()) + "\n");
+    return EXIT.noIssues;
+  }
+  if (format === "markdown") {
+    const lines = ["# Finding codes", "", "| Code | Description |", "|---|---|"];
+    for (const [code, text] of findings) lines.push(`| \`${code}\` | ${text} |`);
+    lines.push("", "# Not-checked codes", "", "| Code | Description |", "|---|---|");
+    for (const [code, text] of notChecked) lines.push(`| \`${code}\` | ${text} |`);
+    io.out(lines.join("\n") + "\n");
     return EXIT.noIssues;
   }
   const width = 26;

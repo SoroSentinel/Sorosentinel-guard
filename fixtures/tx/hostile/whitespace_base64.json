@@ -1,0 +1,9 @@
+{
+  "name": "whitespace_base64",
+  "description": "Base64 envelope split across lines and spaces",
+  "network_passphrase": "Public Global Stellar Network ; September 2015",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2U\nEhvzdIgBtA9vXAAAAGQAAAAAB1vNFgAAAAEAAAAA\nat/pgAAAAABq3+qsAAAAAAAAAAEAAAAAAAAAAQAA\nAACBOXcOqH0XX1ajVGbDTH7My42KkbTuN6Jd9g9b\nj8mzlAAAAAAAAAAAAJiWgAAAAAAAAAABtA9vXAAA\nAEB/BTSgZMrJnT+HDx5dITMYrnkohLS8AAaQxdDl\n500ov/k8YEEWgd2ZeYoxf2IWEkr/8qzPeJNxVC8n\nBfcjtnAC",
+  "expected": {
+    "unanalyzable": "decode_failed"
+  }
+}

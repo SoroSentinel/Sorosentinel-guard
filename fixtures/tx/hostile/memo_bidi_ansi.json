@@ -1,0 +1,24 @@
+{
+  "name": "memo_bidi_ansi",
+  "description": "Memo text carrying bidi overrides and ANSI escapes",
+  "network_passphrase": "Public Global Stellar Network ; September 2015",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAAGQAAAAAB1vNFgAAAAEAAAAAat/pgAAAAABq3+qsAAAAAQAAAAjigK4bWzMxbQAAAAEAAAAAAAAAAQAAAACBOXcOqH0XX1ajVGbDTH7My42KkbTuN6Jd9g9bj8mzlAAAAAAAAAAAAJiWgAAAAAAAAAABtA9vXAAAAEC1NHxprIgN8EL05NihCIGFd2Nqkj9hOUTwuOc6/+sIr/UUPozkZ3+AiyhPBC6a9z/2VfARJXpk/dbH+T2yFOYP",
+  "expected": {
+    "envelope": "tx",
+    "network": "public",
+    "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "time_bounds": {
+      "min": "1793059200",
+      "max": "1793059500"
+    },
+    "memo_type": "text",
+    "operations": [
+      {
+        "type": "payment",
+        "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "has_own_source": false
+      }
+    ],
+    "tx_hash": "3a2d44b63d5333fd5848c0b8b3ee77744565da2027066b9bab448beb27c746d0"
+  }
+}

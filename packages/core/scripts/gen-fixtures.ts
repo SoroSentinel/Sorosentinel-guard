@@ -445,4 +445,77 @@ writeUnanalyzable("malformed_base64", "Not base64", P, "AAAA%%%not-base64", "dec
   writeUnanalyzable("truncated_xdr", "Valid envelope truncated mid-operation", P, good.slice(0, Math.floor(good.length / 2)), "decode_failed");
 }
 
+
+// ---- hostile fixtures added for Drips wave issues ----
+writeUnanalyzable("oversized_xdr", "Envelope whose base64 exceeds Guard's size cap", P, "A".repeat(256 * 1024 + 1), "input_too_large");
+
+write("hostile", "set_options_master_weight_zero", "SetOptions zeroes the master weight (self-lockout)", P,
+  signed(builder(P).addOperation(Operation.setOptions({ masterWeight: 0 })).build(), signer),
+  v1("public", one("setOptions")));
+
+write("hostile", "set_options_thresholds_above_weight", "SetOptions raises thresholds above the current master weight", P,
+  signed(builder(P).addOperation(Operation.setOptions({ lowThreshold: 255, medThreshold: 255, highThreshold: 255 })).build(), signer),
+  v1("public", one("setOptions")));
+
+write("hostile", "set_options_preauth_tx_signer", "SetOptions adds a preAuthTx signer", P,
+  signed(builder(P).addOperation(Operation.setOptions({ signer: { preAuthTx: new Uint8Array(32).fill(9), weight: 1 } })).build(), signer),
+  v1("public", one("setOptions")));
+
+write("hostile", "set_options_remove_signer", "SetOptions removes an existing signer (weight 0)", P,
+  signed(builder(P).addOperation(Operation.setOptions({ signer: { ed25519PublicKey: other.publicKey(), weight: 0 } })).build(), signer),
+  v1("public", one("setOptions")));
+
+write("hostile", "set_options_home_domain_attacker", "SetOptions changes homeDomain to an attacker-controlled domain", P,
+  signed(builder(P).addOperation(Operation.setOptions({ homeDomain: "evil.example" })).build(), signer),
+  v1("public", one("setOptions")));
+
+{
+  const b = new TransactionBuilder(new Account(signer.publicKey(), "123456789"), { fee: "100", networkPassphrase: P })
+    .setTimebounds(MIN_TIME, MIN_TIME + 31 * 86400);
+  b.addOperation(Operation.payment({ destination: other.publicKey(), asset: Asset.native(), amount: "1" }));
+  write("hostile", "far_future_expiry", "Transaction whose upper time bound is more than 30 days out", P,
+    signed(b.build(), signer),
+    v1("public", one("payment"), { time_bounds: { min: String(MIN_TIME), max: String(MIN_TIME + 31 * 86400) } }));
+}
+
+{
+  const b = new TransactionBuilder(new Account(signer.publicKey(), "123456789"), { fee: "100", networkPassphrase: P })
+    .setTimebounds(MIN_TIME, MAX_TIME)
+    .setLedgerbounds(100, 200)
+    .setMinAccountSequenceAge(60n)
+    .setExtraSigners([other.publicKey()]);
+  b.addOperation(Operation.payment({ destination: other.publicKey(), asset: Asset.native(), amount: "1" }));
+  write("hostile", "v2_preconditions", "Transaction carrying V2 preconditions (ledgerBounds, minSeqAge, extraSigners)", P,
+    signed(b.build(), signer),
+    v1("public", one("payment")));
+}
+
+write("hostile", "memo_bidi_ansi", "Memo text carrying bidi overrides and ANSI escapes", P,
+  signed(builder(P).addOperation(Operation.payment({ destination: other.publicKey(), asset: Asset.native(), amount: "1" })).addMemo(Memo.text("\u202e\u001b[31m")).build(), signer),
+  v1("public", one("payment"), { memo_type: "text" }));
+
+
+
+{
+  const b = builder(P);
+  for (let i = 0; i < 10; i++) b.addOperation(Operation.payment({ destination: other.publicKey(), asset: Asset.native(), amount: "1" }));
+  b.addOperation(Operation.accountMerge({ destination: other.publicKey() }));
+  const ops = [...Array.from({ length: 10 }, () => ({ type: "payment", source: S, has_own_source: false })), { type: "accountMerge", source: S, has_own_source: false }];
+  write("hostile", "buried_account_merge", "AccountMerge buried behind 10 benign payments", P, signed(b.build(), signer), v1("public", ops));
+}
+
+{
+  const raw = signed(builder(P).addOperation(Operation.payment({ destination: other.publicKey(), asset: Asset.native(), amount: "1" })).build(), signer).toXDR();
+  const wrapped = raw.match(/.{1,40}/g)?.join("\n") ?? raw;
+  writeUnanalyzable("whitespace_base64", "Base64 envelope split across lines and spaces", P, wrapped, "decode_failed");
+}
+
+write("hostile", "high_fee_xlm", "Transaction whose fee exceeds 100 XLM", P,
+  signed(new TransactionBuilder(new Account(signer.publicKey(), "123456789"), { fee: "1100000000", networkPassphrase: P }).setTimebounds(MIN_TIME, MAX_TIME).addOperation(Operation.payment({ destination: other.publicKey(), asset: Asset.native(), amount: "1" })).build(), signer),
+  v1("public", one("payment")));
+
+write("hostile", "upload_wasm", "InvokeHostFunction uploading raw WASM bytecode", T,
+  signed(builder(T).addOperation(Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeUploadContractWasm(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])), auth: [] })).build(), signer),
+  v1("testnet", one("invokeHostFunction")));
+
 console.log("fixtures written to", OUT.pathname);

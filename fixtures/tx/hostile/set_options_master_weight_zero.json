@@ -1,0 +1,24 @@
+{
+  "name": "set_options_master_weight_zero",
+  "description": "SetOptions zeroes the master weight (self-lockout)",
+  "network_passphrase": "Public Global Stellar Network ; September 2015",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAAGQAAAAAB1vNFgAAAAEAAAAAat/pgAAAAABq3+qsAAAAAAAAAAEAAAAAAAAABQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAbQPb1wAAABAF9/ZqJ37Sr80ah7jeMnkOyS8FHrEQO8f5yhxrDFQMEgnQpn7C4EIgSE2JWHJUHbA2dBNdIwzlIiBXEz2G9iWDQ==",
+  "expected": {
+    "envelope": "tx",
+    "network": "public",
+    "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+    "time_bounds": {
+      "min": "1793059200",
+      "max": "1793059500"
+    },
+    "memo_type": "none",
+    "operations": [
+      {
+        "type": "setOptions",
+        "source": "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR",
+        "has_own_source": false
+      }
+    ],
+    "tx_hash": "d7f06a68af9a8734762a1cb3b55dbe5c264c608f467e5b8d7dc6d13aac4595d1"
+  }
+}
