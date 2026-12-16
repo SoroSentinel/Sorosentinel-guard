@@ -43,12 +43,12 @@ export type Rule = (input: AnalysisInput, effects: EffectsResult, ctx: RuleConte
 
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
-/** Most severe first, then by operation, then by code. Never truncated. */
+/** Most severe first, then by code, then by operation. Never truncated. */
 export function orderFindings(findings: Finding[]): Finding[] {
   return [...findings].sort(
     (a, b) =>
       SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
-      (a.operationIndex ?? -1) - (b.operationIndex ?? -1) ||
-      (a.code < b.code ? -1 : a.code > b.code ? 1 : 0),
+      (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) ||
+      (a.operationIndex ?? -1) - (b.operationIndex ?? -1),
   );
 }
