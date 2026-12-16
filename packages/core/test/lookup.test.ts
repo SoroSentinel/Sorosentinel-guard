@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 
-import { Keypair } from "@stellar/stellar-sdk/base";
-import { describe, expect, it } from "vitest";
+import { Account, Address, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk/base";
+import { describe, expect, it, vi } from "vitest";
 
-import { analyze, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
-import type { AnalysisResult, AnalyzeContext, Snapshot } from "../src/index.ts";
+import { analyze, analyzeAsync, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
+import type { AnalysisResult, AnalyzeContext, IntelApiConfig, Snapshot } from "../src/index.ts";
 
 const FIXTURES = new URL("../../../fixtures/tx/", import.meta.url);
 
@@ -43,11 +43,48 @@ function run(fixture: string, ctx: Partial<AnalyzeContext> = {}): AnalysisResult
   return analyze(f.xdr, { networkPassphrase: f.network_passphrase, ...ctx });
 }
 
+async function runAsync(fixture: string, ctx: Partial<AnalyzeContext> = {}): Promise<AnalysisResult> {
+  const f = JSON.parse(readFileSync(new URL(fixture, FIXTURES), "utf8")) as { xdr: string; network_passphrase: string };
+  return analyzeAsync(f.xdr, { networkPassphrase: f.network_passphrase, ...ctx });
+}
+
 const withSnapshot = (data: unknown, extra: Partial<AnalyzeContext> = {}): Partial<AnalyzeContext> => ({
   asOf: AS_OF,
   snapshot: { data, pinnedKeys: PINNED },
   ...extra,
 });
+
+const INTEL_URL = "https://intel.example.test";
+
+interface IntelRequest {
+  url: string;
+  body: { entities: { network: string; type: string; key: string }[] };
+}
+
+/** A mocked Intel API that records every request and flags the entities named in `levels`. */
+function mockIntel(levels: Record<string, string> = {}): {
+  config: IntelApiConfig;
+  fetch: ReturnType<typeof vi.fn>;
+  calls: IntelRequest[];
+} {
+  const calls: IntelRequest[] = [];
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as IntelRequest["body"];
+    calls.push({ url: String(input), body });
+    const results = body.entities.map((e) => ({
+      entity: e,
+      signal_level: levels[`${e.type}|${e.key}`] ?? "no_signals",
+      as_of: AS_OF.toISOString().replace(".000Z", "Z"),
+      facts: {},
+      statements: [],
+    }));
+    return new Response(JSON.stringify({ results }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  return { config: { url: INTEL_URL, fetch: fetchMock }, fetch: fetchMock, calls };
+}
+
+const staleSnapshot = (network: "public" | "testnet"): Snapshot =>
+  snapshot(network, [], { generated_at: new Date(GENERATED.getTime() - 3 * 3600_000).toISOString().replace(".000Z", "Z") });
 
 describe("counterparty lookup", () => {
   // A payment with a memo needs no SEP-29 lookup, so `analyze` can check it completely.
@@ -152,5 +189,105 @@ describe("snapshot states", () => {
     const r = run("benign/payment_native.json", withSnapshot(forged));
     expect(r.snapshotStatus).toBe("bad_signature");
     expect(r.findings).toEqual([]);
+  });
+});
+
+describe("snapshot-first privacy (#181)", () => {
+  it("a verified snapshot miss sends nothing to the configured Intel API", async () => {
+    const { config, fetch, calls } = mockIntel({ [`account|${OTHER}`]: "high_caution" });
+    const r = await runAsync("benign/memo_id.json", withSnapshot(snapshot("public", []), { intel: config }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.status).toBe("no_issues_found");
+    expect(r.findings).toEqual([]);
+    expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
+  });
+
+  it("a verified snapshot hit is answered locally, with zero Intel API calls", async () => {
+    const { config, fetch, calls } = mockIntel({ [`account|${OTHER}`]: "caution" });
+    const r = await runAsync("benign/memo_id.json", withSnapshot(snapshot("public", [["account", OTHER]]), { intel: config }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.status).toBe("findings_present");
+    expect(r.findings).toEqual([
+      {
+        code: "G-DEST-FLAGGED",
+        severity: "high",
+        operationIndex: null,
+        facts: { entity_type: "account", key: OTHER, roles: "balance" },
+        statement: null,
+      },
+    ]);
+  });
+
+  it("without a configured fallback a snapshot miss stays local and clean", async () => {
+    const miss = await runAsync("benign/memo_id.json", withSnapshot(snapshot("public", [])));
+    expect(miss.snapshotStatus).toBe("verified");
+    expect(miss.status).toBe("no_issues_found");
+    expect(miss.findings).toEqual([]);
+
+    const stale = await runAsync("benign/memo_id.json", withSnapshot(staleSnapshot("public")));
+    expect(stale.snapshotStatus).toBe("stale");
+    expect(stale.status).toBe("partial");
+    expect(stale.notChecked).toContain("NC-COUNTERPARTY-SIGNALS");
+    expect(stale.findings).toEqual([]);
+  });
+
+  it("a configured fallback is asked only when the snapshot did not settle", async () => {
+    const { config, fetch, calls } = mockIntel({ [`account|${OTHER}`]: "caution" });
+    const r = await runAsync("benign/memo_id.json", withSnapshot(staleSnapshot("public"), { intel: config }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(`${INTEL_URL}/v1/entities:batchGet`);
+    expect(calls[0]?.body.entities).toEqual(
+      [S, OTHER].sort().map((k) => ({ network: "public", type: "account", key: k })),
+    );
+    expect(r.snapshotStatus).toBe("stale");
+    expect(r.status).toBe("findings_present");
+    expect(r.findings.map((f) => [f.code, f.facts["key"]])).toEqual([["G-DEST-FLAGGED", OTHER]]);
+  });
+
+  it("zero leakage: benign source and destination addresses never reach Intel on a snapshot miss", async () => {
+    const unrelated = key(9).publicKey();
+    const { config, fetch, calls } = mockIntel({ [`account|${OTHER}`]: "high_caution" });
+    const r = await runAsync(
+      "benign/memo_id.json",
+      withSnapshot(snapshot("public", [["account", unrelated]]), { intel: config }),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    const sent = JSON.stringify(calls);
+    expect(sent).not.toContain(S);
+    expect(sent).not.toContain(OTHER);
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.status).toBe("no_issues_found");
+    expect(r.findings).toEqual([]);
+  });
+
+  it("a verified snapshot with a structural gap still sends nothing to Intel", async () => {
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(MIN_TIME, MIN_TIME + 300)
+      .addOperation(
+        Operation.createCustomContract({
+          address: new Address(S),
+          wasmHash: new Uint8Array(32).fill(8),
+          salt: new Uint8Array(32).fill(9),
+        }),
+      )
+      .build();
+    const { config, fetch, calls } = mockIntel({ [`account|${S}`]: "caution" });
+    const r = await analyzeAsync(tx.toXDR(), {
+      networkPassphrase: Networks.TESTNET,
+      asOf: AS_OF,
+      snapshot: { data: snapshot("testnet", []), pinnedKeys: PINNED },
+      intel: config,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.notChecked).toContain("NC-COUNTERPARTY-SIGNALS");
+    expect(r.status).toBe("partial");
   });
 });

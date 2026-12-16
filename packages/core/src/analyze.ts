@@ -368,7 +368,10 @@ function snapshotCounterparties(entities: Entities, ctx: AnalyzeContext, network
  */
 async function counterpartiesOf(entities: Entities, ctx: AnalyzeContext, network: Network): Promise<Counterparties> {
   const fromSnapshot = snapshotCounterparties(entities, ctx, network);
-  if (fromSnapshot.checked || ctx.intel === undefined) return fromSnapshot;
+  // A verified snapshot is the local answer even when a structural gap (an unnamed
+  // contract, an uncanonicalizable key) leaves counterparties unchecked. The API
+  // cannot fill that gap, and a verified snapshot never sends user data anywhere.
+  if (fromSnapshot.checked || fromSnapshot.status === "verified" || ctx.intel === undefined) return fromSnapshot;
   if (network === "unknown" || ctx.asOf === undefined || !Number.isFinite(ctx.asOf.getTime())) return fromSnapshot;
   const reply = await lookupEntitySignals(entities, network, ctx.intel, ctx.asOf);
   return reply.ok ? { ...fromSnapshot, hits: reply.hits, checked: reply.checked } : fromSnapshot;

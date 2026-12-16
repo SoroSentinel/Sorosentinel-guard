@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { hash } from "@stellar/stellar-sdk/base";
+import { Keypair, hash } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { checkSnapshot, snapshotPayload, type Snapshot } from "../../src/intel/snapshot.ts";
@@ -8,6 +8,7 @@ import { checkSnapshot, snapshotPayload, type Snapshot } from "../../src/intel/s
 // Pinned from sorosentinel-intel (intel-schemas/PINNED); never edited here.
 const vector = JSON.parse(readFileSync(new URL("../../../../intel-schemas/snapshot_signing.json", import.meta.url), "utf8")) as {
   public_key_hex: string;
+  seed_hex: string;
   payload_sha256: string;
   snapshot: Snapshot;
 };
@@ -23,6 +24,12 @@ const opts = (over: Partial<{ asOf: Date; network: "public" | "testnet"; maxAgeS
   ...over,
 });
 const clone = (): Snapshot => JSON.parse(JSON.stringify(vector.snapshot)) as Snapshot;
+const testKey = Keypair.fromRawEd25519Seed(bytes(vector.seed_hex));
+const otherKey = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(8));
+const signedBy = (s: Snapshot, signer: Keypair): Snapshot => {
+  const unsigned: Snapshot = { ...s, signature: "" };
+  return { ...unsigned, signature: btoa(String.fromCharCode(...signer.sign(snapshotPayload(unsigned)))) };
+};
 
 describe("snapshot verification matches Intel's vector", () => {
   it("rebuilds exactly the signed bytes", () => {
@@ -40,7 +47,9 @@ describe("snapshot rejection", () => {
   const tampered: [string, (s: Snapshot) => void, string][] = [
     ["entry removed", (s) => s.entries.shift(), "bad_signature"],
     ["entry changed", (s) => (s.entries[0] = "8b079656a7f799dc45e331128db881e3"), "bad_signature"],
+    ["entry added", (s) => s.entries.push("ffffffffffffffffffffffffffffffff"), "bad_signature"],
     ["version", (s) => (s.version = 2), "bad_signature"],
+    ["generated_at", (s) => (s.generated_at = "2026-10-27T00:00:01Z"), "bad_signature"],
     ["ruleset", (s) => (s.ruleset_version = "2026.10.2"), "bad_signature"],
     ["network relabel", (s) => (s.network = "testnet"), "bad_signature"],
     ["unsorted", (s) => s.entries.reverse(), "malformed"],
@@ -52,6 +61,7 @@ describe("snapshot rejection", () => {
     ["unknown key id", (s) => (s.key_id = "other-key"), "unknown_key"],
     ["bad base64", (s) => (s.signature = "!!!!"), "bad_signature"],
     ["short signature", (s) => (s.signature = s.signature.slice(0, 20)), "bad_signature"],
+    ["signature byte flipped", (s) => (s.signature = (s.signature.charAt(0) === "A" ? "B" : "A") + s.signature.slice(1)), "bad_signature"],
   ];
   it.each(tampered)("%s", (_n, mutate, reason) => {
     const s = clone();
@@ -72,6 +82,40 @@ describe("snapshot rejection", () => {
 
   it("rejects a snapshot for another network", () => {
     expect(checkSnapshot(vector.snapshot, opts({ network: "testnet" }))).toEqual({ ok: false, reason: "network_mismatch" });
+  });
+
+  it("verifies the Ed25519 signature against the pinned key", () => {
+    const wrongSigner = signedBy(clone(), otherKey);
+    expect(checkSnapshot(wrongSigner, opts())).toEqual({ ok: false, reason: "bad_signature" });
+
+    const signedAgain = signedBy(clone(), testKey);
+    expect(signedAgain.signature).toBe(vector.snapshot.signature);
+    expect(checkSnapshot(signedAgain, opts()).ok).toBe(true);
+  });
+
+  it("rejects an unknown key id even when the signature is valid for that key", () => {
+    const s = clone();
+    s.key_id = "other-key";
+    const signedByUnknown = signedBy(s, otherKey);
+    expect(checkSnapshot(signedByUnknown, opts())).toEqual({ ok: false, reason: "unknown_key" });
+  });
+
+  it("accepts a valid testnet snapshot and checks the network after the signature", () => {
+    const s = clone();
+    s.network = "testnet";
+    const signedTestnet = signedBy(s, testKey);
+    expect(checkSnapshot(signedTestnet, opts())).toEqual({ ok: false, reason: "network_mismatch" });
+    const accepted = checkSnapshot(signedTestnet, opts({ network: "testnet" }));
+    expect(accepted.ok).toBe(true);
+    if (accepted.ok) expect([...accepted.entries]).toEqual(s.entries);
+  });
+
+  it("accepts a freshly signed snapshot with another valid generated_at", () => {
+    const s = clone();
+    s.generated_at = "2026-10-27T00:00:01Z";
+    const resigned = signedBy(s, testKey);
+    const accepted = checkSnapshot(resigned, opts({ asOf: new Date(Date.parse(s.generated_at) + 60_000) }));
+    expect(accepted.ok).toBe(true);
   });
 
   it("rejects stale and future-dated snapshots", () => {
