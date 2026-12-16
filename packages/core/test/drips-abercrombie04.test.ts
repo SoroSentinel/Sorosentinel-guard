@@ -1,62 +1,102 @@
 import { readFileSync } from "node:fs";
 
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk/base";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { analyze } from "../src/index.ts";
+import { analyze, checkSnapshot, lookupEntitySignals, snapshotPayload } from "../src/index.ts";
+import type { Snapshot } from "../src/index.ts";
 import { contractEffects } from "../src/effects/contract.ts";
-import { checkSnapshot, snapshotPayload, type Snapshot } from "../src/intel/snapshot.ts";
-import { lookupEntitySignals } from "../src/intel/api.ts";
-import type { SimulationTrace } from "../src/simulate/simulate.ts";
 
 const FIXTURES = new URL("../../../fixtures/tx/", import.meta.url);
-const VECTOR = JSON.parse(readFileSync(new URL("../../../intel-schemas/snapshot_signing.json", import.meta.url), "utf8")) as { seed_hex: string; snapshot: Snapshot; public_key_hex: string };
-
 const key = (b: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(b));
 const S = key(1).publicKey();
 const OTHER = key(2).publicKey();
-const SNAPSHOT_KEY = Keypair.fromRawEd25519Seed(Uint8Array.from(VECTOR.seed_hex.match(/../g)!.map((b: string) => Number.parseInt(b, 16))));
+const SNAPSHOT_KEY = key(7);
+const PINNED = { "test-key-1": SNAPSHOT_KEY.rawPublicKey() };
+const PASSPHRASE = "Test SDF Network ; September 2015";
 
-function load(f: string) { return JSON.parse(readFileSync(new URL(f, FIXTURES), "utf8")) as { xdr: string; network_passphrase: string }; }
+function load(name: string): { xdr: string; network_passphrase: string } {
+  return JSON.parse(readFileSync(new URL(name, FIXTURES), "utf8")) as { xdr: string; network_passphrase: string };
+}
+
+function signedSnapshot(entries: string[] = []): Snapshot {
+  const s: Snapshot = {
+    format_version: 1,
+    network: "public",
+    version: 1,
+    generated_at: "2026-10-27T00:00:00Z",
+    ruleset_version: "2026.10.1",
+    key_id: "test-key-1",
+    entries,
+    signature: "",
+  };
+  s.signature = btoa(String.fromCharCode(...SNAPSHOT_KEY.sign(snapshotPayload(s))));
+  return s;
+}
+
+const entities = { accounts: new Map([[S, new Set(["source" as const])]]), assets: new Map(), contracts: new Map(), contractsUnchecked: false };
+
+function transferEvent(token: string, amount: bigint): xdr.DiagnosticEvent {
+  const id = new Address(token).toScAddress();
+  if (id.type !== "scAddressTypeContract") throw new Error("not contract");
+  return new xdr.DiagnosticEvent({
+    inSuccessfulContractCall: true,
+    event: new xdr.ContractEvent({
+      ext: xdr.ExtensionPoint.v0(),
+      contractId: id.contractId,
+      type: xdr.ContractEventType.contract,
+      body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({
+        topics: [xdr.ScVal.scvSymbol("transfer"), new Address(S).toScVal(), new Address(OTHER).toScVal()],
+        data: nativeToScVal(amount, { type: "i128" }),
+      })),
+    }),
+  });
+}
 
 describe("drips: abercrombie04", () => {
-  it("#195 rejects non-HTTPS Intel URLs", async () => {
-    const entities: any = { accounts: new Map(), assets: new Map(), contracts: new Map(), contractsUnchecked: false };
-    entities.accounts.set(S, new Set(["source"]));
-    const r = await lookupEntitySignals(entities as any, "public", { url: "http://example.com", fetch: async () => new Response("{}") }, new Date());
-    expect(r.ok).toBe(false);
-  });
-
-  it("#194 extracts exact i128 amounts from SEP-41 events", () => {
-    const TOKEN = StrKey.encodeContract(new Uint8Array(32).fill(7));
-    const evt = new xdr.DiagnosticEvent({
-      inSuccessfulContractCall: true,
-      event: new xdr.ContractEvent({
-        ext: xdr.ExtensionPoint.v0(),
-        contractId: new Address(TOKEN).toScAddress().contractId,
-        type: xdr.ContractEventType.contract,
-        body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({
-          topics: [xdr.ScVal.scvSymbol("transfer"), new Address(S).toScVal(), new Address(OTHER).toScVal()],
-          data: nativeToScVal(42n, { type: "i128" }),
-        })),
-      }),
+  it("#195 rejects plaintext Intel URLs and accepts HTTPS", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { entities: { network: string; type: string; key: string }[] };
+      return new Response(JSON.stringify({ results: body.entities.map((e) => ({ entity: e, signal_level: "no_signals", as_of: "2026-10-27T00:00:00Z", facts: {}, statements: [] })) }), { status: 200 });
     });
-    const trace: SimulationTrace = { ok: true, events: [evt], stateChanges: null };
-    const ce = contractEffects(trace, "Test SDF Network ; September 2015");
-    expect(ce.deltas[1]?.min).toBe(42n);
+    const bad = await lookupEntitySignals(entities, "public", { url: "http://intel.example.test", fetch: fetchMock }, new Date("2026-10-27T00:00:00Z"));
+    expect(bad.ok).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const good = await lookupEntitySignals(entities, "public", { url: "https://intel.example.test", fetch: fetchMock }, new Date("2026-10-27T00:00:00Z"));
+    expect(good.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("#190 suppresses trusted signer alerts", () => {
+  it("#194 extracts exact i128 token amounts as bigint with contract_reported assurance", () => {
+    const token = StrKey.encodeContract(new Uint8Array(32).fill(9));
+    for (const amount of [42n, 2n ** 80n + 7n, 2n ** 127n - 1n]) {
+      const result = contractEffects({ ok: true, events: [transferEvent(token, amount)], stateChanges: null }, PASSPHRASE);
+      const transfer = result.deltas.find((d) => d.account === OTHER);
+      expect(transfer?.min).toBe(amount);
+      expect(transfer?.max).toBe(amount);
+      expect(transfer?.assurance).toBe("contract_reported");
+    }
+  });
+
+  it("#190 trustedSigners suppresses expected signer additions but flags unknown ones", () => {
     const f = load("benign/set_options_add_signer.json");
-    const r = analyze(f.xdr, { networkPassphrase: f.network_passphrase, trustedSigners: [OTHER] });
-    expect(r.findings.some((x) => x.code === "G-SIGNER-ADDED")).toBe(false);
+    const base = analyze(f.xdr, { networkPassphrase: f.network_passphrase });
+    const finding = base.findings.find((x) => x.code === "G-SIGNER-ADDED");
+    expect(finding).toBeDefined();
+    const signer = finding?.facts["signer"];
+    expect(typeof signer).toBe("string");
+    const trusted = analyze(f.xdr, { networkPassphrase: f.network_passphrase, trustedSigners: [signer!] });
+    expect(trusted.findings.some((x) => x.code === "G-SIGNER-ADDED")).toBe(false);
+    const other = analyze(f.xdr, { networkPassphrase: f.network_passphrase, trustedSigners: [key(9).publicKey()] });
+    expect(other.findings.some((x) => x.code === "G-SIGNER-ADDED")).toBe(true);
   });
 
-  it("#188 accepts a 0-entry signed snapshot", () => {
-    const s: Snapshot = { ...VECTOR.snapshot, entries: [] };
-    const unsigned: Snapshot = { ...s, signature: "" };
-    const signed: Snapshot = { ...unsigned, signature: btoa(String.fromCharCode(...SNAPSHOT_KEY.sign(snapshotPayload(unsigned)))) };
-    const r = checkSnapshot(signed, { pinnedKeys: { "test-key-1": SNAPSHOT_KEY.rawPublicKey() }, network: "public", asOf: new Date(Date.parse(s.generated_at) + 60_000) });
-    expect(r.ok).toBe(true);
+  it("#188 accepts a validly signed 0-entry snapshot and exposes zero entries", () => {
+    const result = checkSnapshot(signedSnapshot([]), { pinnedKeys: PINNED, network: "public", asOf: new Date("2026-10-27T00:00:00Z") });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.snapshot.entries).toEqual([]);
+      expect(result.entries.size).toBe(0);
+    }
   });
 });
