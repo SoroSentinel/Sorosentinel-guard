@@ -74,6 +74,12 @@ export interface AnalyzeContext {
    * transaction, its XDR or its hash.
    */
   intel?: IntelApiConfig;
+  /**
+   * Signers the caller already expects (multisig managers, known rotations).
+   * `G-SIGNER-ADDED` is suppressed for these, so alert fatigue stays low;
+   * unknown signers are still flagged. Empty/absent keeps the default behavior.
+   */
+  trustedSigners?: readonly string[];
 }
 
 /**
@@ -368,7 +374,10 @@ function snapshotCounterparties(entities: Entities, ctx: AnalyzeContext, network
  */
 async function counterpartiesOf(entities: Entities, ctx: AnalyzeContext, network: Network): Promise<Counterparties> {
   const fromSnapshot = snapshotCounterparties(entities, ctx, network);
-  if (fromSnapshot.checked || ctx.intel === undefined) return fromSnapshot;
+  // A verified snapshot is the local answer even when a structural gap (an unnamed
+  // contract, an uncanonicalizable key) leaves counterparties unchecked. The API
+  // cannot fill that gap, and a verified snapshot never sends user data anywhere.
+  if (fromSnapshot.checked || fromSnapshot.status === "verified" || ctx.intel === undefined) return fromSnapshot;
   if (network === "unknown" || ctx.asOf === undefined || !Number.isFinite(ctx.asOf.getTime())) return fromSnapshot;
   const reply = await lookupEntitySignals(entities, network, ctx.intel, ctx.asOf);
   return reply.ok ? { ...fromSnapshot, hits: reply.hits, checked: reply.checked } : fromSnapshot;
@@ -385,7 +394,9 @@ function statusOf(notChecked: readonly NotChecked[], findings: readonly Finding[
 
 function ruleContext(ctx: AnalyzeContext): RuleContext {
   const ms = ctx.asOf?.getTime();
-  return ms === undefined || !Number.isFinite(ms) ? {} : { asOf: BigInt(Math.floor(ms / 1000)) };
+  const base: RuleContext = ms === undefined || !Number.isFinite(ms) ? {} : { asOf: BigInt(Math.floor(ms / 1000)) };
+  if (ctx.trustedSigners !== undefined) base.trustedSigners = [...ctx.trustedSigners];
+  return base;
 }
 
 export type { CounterpartyHit };

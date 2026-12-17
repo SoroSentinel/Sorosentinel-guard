@@ -7,9 +7,9 @@ import type { Rule, Severity } from "./types.ts";
  * pre-authorized-transaction signers have no visible owner key (anyone with the
  * preimage, or that exact transaction, can use them), so they rank highest.
  */
-export const signerAdded: Rule = (_input, effects) =>
+export const signerAdded: Rule = (_input, effects, ctx) =>
   effects.accountEffects.flatMap((e) =>
-    e.kind === "signer" && e.weight > 0
+    e.kind === "signer" && e.weight > 0 && !(ctx.trustedSigners ?? []).includes(e.signer)
       ? [
           {
             code: "G-SIGNER-ADDED" as const,

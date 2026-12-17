@@ -126,8 +126,39 @@ describe("balance effects", () => {
     expect(r.accountEffects).toEqual([{ kind: "merge", operationIndex: 0, account: S, destination: OTHER }]);
   });
 
+  it("sell offer: the source sells up to amount and may receive any amount of the other asset", () => {
+    expect(effectsOf("benign/decode_only_manage_sell_offer.json")).toEqual({
+      effects: [eff(S, "native", -100_000_100n, 0n), eff(S, USDC, 0n, null)],
+      accountEffects: [],
+      uncovered: [],
+    });
+  });
+
+  it("passive sell offer has the same bounds as a sell offer", () => {
+    expect(effectsOf("benign/decode_only_create_passive_sell_offer.json").effects).toEqual([
+      eff(S, USDC, -100_000_000n, 0n),
+      eff(S, "native", -100n, null),
+    ]);
+  });
+
+  it("buy offer: up to buyAmount received, up to buyAmount × price plus a 1% margin paid", () => {
+    // 5 USDC at 0.5 XLM each is 2.5 XLM; the 1% rounding margin makes it 2.525 XLM.
+    expect(effectsOf("benign/decode_only_manage_buy_offer.json").effects).toEqual([
+      eff(S, "native", -25_250_100n, 0n),
+      eff(S, USDC, 0n, 50_000_000n),
+    ]);
+  });
+
+  it("create claimable balance: the amount leaves the source, no claimant gains yet", () => {
+    expect(effectsOf("benign/decode_only_create_claimable_balance.json")).toEqual({
+      effects: [eff(S, "native", -30_000_100n, -30_000_000n)],
+      accountEffects: [],
+      uncovered: [],
+    });
+  });
+
   it("operations without derived effects are listed as uncovered", () => {
-    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_clawback.json"]) {
+    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_clawback.json", "benign/decode_only_claim_claimable_balance.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
     }
   });
@@ -234,6 +265,63 @@ describe("hostile operations", () => {
     } else {
       expect(res.reason).toBe("decode_failed");
     }
+  });
+
+  const price = (n: number, d: number) => new xdr.Price({ n, d });
+  const usdc = () => credit4("USDC");
+  const native = () => xdr.Asset.assetTypeNative();
+  const sellOp = (amount: bigint, p = price(1, 2), offerId = 0n, buying: xdr.Asset = usdc()) =>
+    xdr.OperationBody.manageSellOffer(new xdr.ManageSellOfferOp({ selling: native(), buying, amount, price: p, offerId }));
+  const buyOp = (buyAmount: bigint, p = price(1, 2), offerId = 0n) =>
+    xdr.OperationBody.manageBuyOffer(new xdr.ManageBuyOfferOp({ selling: native(), buying: usdc(), buyAmount, price: p, offerId }));
+
+  it.each([
+    ["sell offer with a zero price", () => rawOp(sellOp(10n, price(0, 1)))],
+    ["sell offer with a negative price denominator", () => rawOp(sellOp(10n, price(1, -2)))],
+    ["sell offer that sells and buys the same asset", () => rawOp(sellOp(10n, price(1, 2), 0n, native()))],
+    ["new sell offer with amount 0", () => rawOp(sellOp(0n))],
+    ["sell offer with a negative amount", () => rawOp(sellOp(-1n))],
+    ["new buy offer with amount 0", () => rawOp(buyOp(0n))],
+    ["buy offer with a zero price", () => rawOp(buyOp(10n, price(1, 0)))],
+    ["passive offer with amount 0", () => rawOp(xdr.OperationBody.createPassiveSellOffer(
+      new xdr.CreatePassiveSellOfferOp({ selling: native(), buying: usdc(), amount: 0n, price: price(1, 1) })))],
+    ["claimable balance with no claimants", () => rawOp(xdr.OperationBody.createClaimableBalance(
+      new xdr.CreateClaimableBalanceOp({ asset: native(), amount: 5n, claimants: [] })))],
+    ["claimable balance with amount 0", () => rawOp(xdr.OperationBody.createClaimableBalance(
+      new xdr.CreateClaimableBalanceOp({ asset: native(), amount: 0n, claimants: [
+        xdr.Claimant.claimantTypeV0(new xdr.ClaimantV0({ destination: key(2).xdrAccountId(), predicate: xdr.ClaimPredicate.claimPredicateUnconditional() })),
+      ] })))],
+  ])("%s is invalid, never a clean effect", (_n, build) => {
+    const res = build();
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+  });
+
+  it("deleting an existing offer (amount 0) changes no balance", () => {
+    for (const body of [sellOp(0n, price(1, 2), 42n), buyOp(0n, price(1, 2), 42n)]) {
+      const res = rawOp(body);
+      if (!res.ok) throw new Error(res.reason);
+      expect(deriveEffects(res.input)).toEqual({ effects: [eff(S, "native", -100n, 0n)], accountEffects: [], uncovered: [] });
+    }
+  });
+
+  it("buy offer rounds the amount paid up, never down", () => {
+    // 3 stroops at 1/3 each is exactly 1; with the 1% margin, 1.01 rounds up to 2.
+    const res = rawOp(buyOp(3n, price(1, 3)));
+    if (!res.ok) throw new Error(res.reason);
+    expect(deriveEffects(res.input).effects).toEqual([eff(S, "native", -102n, 0n), eff(S, `USDC:${ISSUER}`, 0n, 3n)]);
+  });
+
+  it("buy offer at the largest price and amount stays exact (bigint, no overflow)", () => {
+    const max32 = 2 ** 31 - 1;
+    const maxI64 = 2n ** 63n - 1n;
+    const res = rawOp(buyOp(maxI64, price(max32, 1)));
+    if (!res.ok) throw new Error(res.reason);
+    const paid = deriveEffects(res.input).effects.find((e) => e.asset === "native");
+    const expected = (maxI64 * BigInt(max32) * 101n + 99n) / 100n;
+    expect(paid?.deltaMin).toBe(-expected - 100n);
   });
 
   it("accepts a short zero-padded code", () => {

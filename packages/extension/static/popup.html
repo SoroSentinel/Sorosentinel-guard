@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SoroSentinel Guard</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <!-- Every visible string is set from src/strings.ts by popup.ts, so the
+         blocklist lint covers all of them. This file is structure only. -->
+    <header>
+      <h1 id="app-name"></h1>
+      <p id="tagline"></p>
+    </header>
+
+    <nav role="tablist">
+      <button id="tab-check" role="tab" type="button" aria-selected="true"></button>
+      <button id="tab-book" role="tab" type="button" aria-selected="false"></button>
+      <button id="tab-settings" role="tab" type="button" aria-selected="false"></button>
+    </nav>
+
+    <main>
+      <section id="panel-check" role="tabpanel" aria-labelledby="tab-check">
+        <p id="intro"></p>
+        <label id="input-label" for="input"></label>
+        <textarea id="input" rows="5" spellcheck="false" autocomplete="off"></textarea>
+        <p id="pending-note" class="note" hidden></p>
+        <label id="network-label" for="network"></label>
+        <select id="network"></select>
+        <p id="network-help" class="help"></p>
+        <div class="actions">
+          <button id="check" type="button" class="primary"></button>
+          <button id="scan" type="button"></button>
+        </div>
+        <p id="scan-help" class="help"></p>
+        <div id="scan-box" hidden>
+          <h2 id="scan-title"></h2>
+          <p id="scan-note" class="note"></p>
+          <ul id="scan-list"></ul>
+        </div>
+        <section id="result" aria-live="polite" hidden></section>
+      </section>
+
+      <section id="panel-book" role="tabpanel" aria-labelledby="tab-book" hidden>
+        <h2 id="book-heading"></h2>
+        <p id="book-help" class="help"></p>
+        <textarea id="book" rows="10" spellcheck="false" autocomplete="off"></textarea>
+        <div class="actions">
+          <button id="book-save" type="button" class="primary"></button>
+        </div>
+        <p id="book-note" class="note" aria-live="polite"></p>
+      </section>
+
+      <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <h2 id="settings-heading"></h2>
+        <label id="url-label" for="url"></label>
+        <input id="url" type="url" spellcheck="false" autocomplete="off" />
+        <p id="url-help" class="help"></p>
+        <label id="fetch-label" for="fetch">
+          <input id="fetch" type="checkbox" />
+          <span id="fetch-text"></span>
+        </label>
+        <p id="fetch-help" class="help"></p>
+        <label id="pins-label" for="pins"></label>
+        <textarea id="pins" rows="3" spellcheck="false" autocomplete="off"></textarea>
+        <p id="pins-help" class="help"></p>
+        <label id="paste-label" for="paste"></label>
+        <textarea id="paste" rows="3" spellcheck="false" autocomplete="off"></textarea>
+        <p id="paste-help" class="help"></p>
+        <div class="actions">
+          <button id="save-settings" type="button" class="primary"></button>
+          <button id="allow" type="button"></button>
+        </div>
+        <p id="allow-help" class="help"></p>
+        <p id="settings-note" class="note" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
