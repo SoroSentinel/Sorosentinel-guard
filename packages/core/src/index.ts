@@ -44,6 +44,8 @@ export {
   simulateTransaction,
 } from "./simulate/simulate.ts";
 export type { RpcConfig, SimulationOutcome } from "./simulate/simulate.ts";
+export { callRpc } from "./rpc/transport.ts";
+export type { ExchangeFailure, RpcReply, TransportFailure } from "./rpc/transport.ts";
 export { KeyError, canonicalKey, normalizeKey, snapshotHash } from "./canonical/key.ts";
 export type { EntityType, KeyErrorCode } from "./canonical/key.ts";
 export {

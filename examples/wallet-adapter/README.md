@@ -2,12 +2,12 @@
 
 `packages/adapter-reference` wraps a SEP-43-style wallet's two signing calls:
 `signTransaction` for a transaction envelope and `signAuthEntry` for one
-Soroban authorization entry. Guard analyzes the bytes first, the integrator
-reviews them, and only then is the wallet asked — so what the user confirms is
-what was analyzed (AGENTS.md §3.8).
+Soroban authorization entry. Guard analyzes the bytes first and the integrator
+reviews them; only then is the wallet asked. What the user confirms is
+therefore exactly what was analyzed (AGENTS.md §3.8).
 
 `sign.mts` runs both paths against the repository's fixtures and prints the
-outcome. It needs no wallet, no network and no key:
+outcome. It needs no wallet, network or key:
 
 ```sh
 node examples/wallet-adapter/sign.mts                                    # review declines: nothing is signed
@@ -24,10 +24,10 @@ node examples/wallet-adapter/sign.mts --path auth_entry --approve --signature # 
 | `--tamper` | The stub wallet returns *different* bytes than it was shown. |
 | `--signature` | With `--path auth_entry`, the stub wallet answers like Freighter does: a bare 64-byte signature instead of an entry. Guard checks it against the payload the analyzed entry implies, and the stub's bytes are not that signature. |
 
-Exit code 0 means `outcome: signed` with the analyzed bytes, or
-`signed_preimage_verified`; 1 means the sample ran and the signing did not
-complete as analyzed (`signed_other_bytes`, `signed_preimage_mismatch`,
-`signed_unverifiable` or `not_signed`); 2 is a bad argument.
+Exit codes:
+- 0: `outcome: signed` with the analyzed bytes, or `signed_preimage_verified`.
+- 1: the sample ran, but signing did not complete as analyzed: `signed_other_bytes`, `signed_preimage_mismatch`, `signed_unverifiable` or `not_signed`.
+- 2: a bad argument.
 
 ## What the sample shows
 
@@ -38,17 +38,17 @@ wallet: signTransaction asked for 288 base64 chars
 outcome: signed, and the bytes match what was analyzed (status=partial)
 ```
 
-Three things are deliberate:
+In that output:
 
-- **The status stays `partial`.** No snapshot was configured, so the
-  counterparties were not checked, and the transaction was not simulated. Guard
-  does not report a clean result it did not earn.
-- **The wallet is asked only after an exactly-`true` review.** A `false`, a
-  throw, or any other value means `not_signed`, and the wallet is never called.
-- **`--tamper` ends as `partial`, not as the analysis above it.** The adapter
-  re-decodes what the wallet returned and compares the signed payload with its
-  signature fields removed. If they differ, the earlier analysis is no longer a
-  description of these bytes, so the caller must not present it as one.
+- The status stays `partial`. No snapshot was configured, so counterparties
+  were not checked, and the transaction was not simulated. Guard doesn't report
+  a clean result it didn't earn.
+- The wallet is asked only after the review returns exactly `true`. A `false`,
+  a throw or any other value means `not_signed`, and the wallet is never called.
+- `--tamper` ends as `partial`. The adapter re-decodes what the wallet returned
+  and compares the signed payload with its signature fields removed. If they
+  differ, the earlier analysis no longer describes these bytes, and the caller
+  must not present it as if it did.
 
 ## The wallet here is a stub
 
@@ -61,10 +61,10 @@ const wallet: Sep43Signer = {
 };
 ```
 
-It holds no key and produces no signature; it returns the bytes it was shown so
-the flow runs offline. A real wallet replaces this one object. Nothing in this
-sample, in the adapter, or in `packages/core` ever reads or needs a private key,
-and nothing is submitted: the wallet (or the dApp) does that.
+It holds no key and makes no signature. It returns the bytes it was shown, so
+the flow runs offline, and a real wallet replaces this one object. Nothing in
+this sample, the adapter or `packages/core` reads or needs a private key, and
+nothing here submits a transaction; the wallet or dApp does that.
 
 Raw XDR is not printed, per the project's logging rules. Only statuses, finding
 codes and sanitized facts reach the console.
@@ -119,20 +119,19 @@ assembles still needs its delegate signatures, and a custom account may authoriz
 in a way no offline check can follow.
 
 `signed_unverifiable` and `signed_preimage_mismatch` are `partial`, never
-`signed`: an analysis of the entry does not describe other bytes, and reporting a
-signature as merely unknown would waste a check that can be made. Guard passes a
+`signed`, because an analysis of the entry doesn't describe other bytes. A
+signature that can be checked is checked, instead of being reported as unknown. Guard passes a
 base64 `SorobanAuthorizationEntry`, because that is the only form whose authorized
 call tree it can analyze.
 
-Both entries and transactions: an authorization entry carries no ledger effects,
-so its analysis is always `partial`, and its findings are limited to the
-contracts its authorized call tree names (`G-CONTRACT-FLAGGED`,
-`G-NETWORK-UNKNOWN`).
+An authorization entry has no ledger effects, so its analysis is always
+`partial`. Its findings cover only the contracts its authorized call tree names
+(`G-CONTRACT-FLAGGED`, `G-NETWORK-UNKNOWN`).
 
 ## What Guard does not say
 
-Every failure this adapter reports is a code, never a sentence; the only text
+Every failure this adapter reports is a code, never a sentence. The only text
 that passes through is a wallet's own `error.message`, which is untrusted and
-must be sanitized before display (the sample runs it through
-`sanitizeUntrusted`). Wording for users comes from the wording renderer, per
-AGENTS.md §5.
+must be sanitized before display; the sample runs it through
+`sanitizeUntrusted`. Wording for users comes from the wording renderer
+(AGENTS.md §5).

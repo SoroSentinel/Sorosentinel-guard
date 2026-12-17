@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { networkLabel, parseArgs } from "../scripts/export-rpc-txs.ts";
+import { networkLabel, parseArgs, sampleDeterministic } from "../scripts/export-rpc-txs.ts";
 
 const URL_OK = "https://soroban-testnet.stellar.org";
 
@@ -37,5 +37,24 @@ describe("export-rpc-txs (E2 input)", () => {
     const opts = parseArgs(["--url", URL_OK]);
     const out = typeof opts?.out === "string" ? opts.out : opts!.out.pathname;
     expect(out).toMatch(/replay\/rpc-txs\.jsonl$/);
+  });
+
+  it("accepts a seed in the uint32 range and refuses anything else", () => {
+    expect(parseArgs(["--url", URL_OK, "--seed", "0"])?.seed).toBe(0);
+    expect(parseArgs(["--url", URL_OK, "--seed", "4294967295"])?.seed).toBe(4294967295);
+    for (const bad of ["-1", "1.5", "4294967296", "abc"]) {
+      expect(() => parseArgs(["--url", URL_OK, "--seed", bad])).toThrow(/integer in 0/);
+    }
+    expect(parseArgs(["--url", URL_OK])?.seed).toBeUndefined();
+  });
+
+  it("reservoir-samples deterministically, sized, without replacements", () => {
+    const items = Array.from({ length: 1000 }, (_, i) => i);
+    const a = sampleDeterministic(items, 10, 7);
+    expect(a).toEqual(sampleDeterministic(items, 10, 7));
+    expect(a).toHaveLength(10);
+    expect(new Set(a).size).toBe(10);
+    expect(a.every((n) => items.includes(n))).toBe(true);
+    expect(sampleDeterministic(items, 1000, 7)).toEqual(items);
   });
 });

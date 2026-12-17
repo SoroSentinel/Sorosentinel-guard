@@ -18,15 +18,15 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "setOptions":
     case "accountMerge":
     case "invokeHostFunction":
-      return "effects";
     case "manageSellOffer":
     case "createPassiveSellOffer":
+    case "manageBuyOffer":
+    case "createClaimableBalance":
+      return "effects";
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "manageBuyOffer":
-    case "createClaimableBalance":
     case "claimClaimableBalance":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
