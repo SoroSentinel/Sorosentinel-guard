@@ -118,6 +118,30 @@ describe("input that is not a transaction", () => {
     expect((await run(["check"], { stdin: seed, stdinIsTTY: false })).err).not.toContain("shell history");
   });
 
+  it("refuses a secret key in raw stdin, --file, or human-mode output without echoing it", async () => {
+    const fromArg = await run(["check", seed]);
+    expect(fromArg.code).toBe(EXIT.usage);
+    expect(fromArg.out).toBe("");
+    expect(fromArg.err).toContain("Never paste secret keys");
+    expect(fromArg.out + fromArg.err).not.toContain(seed);
+    lint(fromArg.err);
+
+    const fromStdin = await run(["check"], { stdin: `  ${seed}\n`, stdinIsTTY: false });
+    expect(fromStdin.code).toBe(EXIT.usage);
+    expect(fromStdin.out).toBe("");
+    expect(fromStdin.err).toContain("Never paste secret keys");
+    expect(fromStdin.out + fromStdin.err).not.toContain(seed);
+    lint(fromStdin.err);
+
+    const fromFile = await run(["check", "-f", "key.txt"], { files: { "key.txt": seed } });
+    expect(fromFile.code).toBe(EXIT.usage);
+    expect(fromFile.out).toBe("");
+    expect(fromFile.err).toContain("Never paste secret keys");
+    expect(fromFile.err).not.toContain("shell history");
+    expect(fromFile.out + fromFile.err).not.toContain(seed);
+    lint(fromFile.err);
+  });
+
   it.each([
     ["GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR", "account address"],
     ["CADQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQP5KR", "contract address"],
