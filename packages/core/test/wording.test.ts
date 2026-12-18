@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compileBlocklist, findBlockedTerms, parseBlocklistYaml } from "../src/wording/blocklist.ts";
-import type { AttributionDef, TemplateDef } from "../src/wording/registry.ts";
+import type { AttributionDef, PublicSignal, TemplateDef } from "../src/wording/registry.ts";
 import { Registry } from "../src/wording/registry.ts";
 import type { RenderRequest } from "../src/wording/render.ts";
 import { Renderer, isPlainHttpsUrl } from "../src/wording/render.ts";
@@ -345,5 +345,53 @@ describe("render", () => {
   it("rejects duplicate ids", () => {
     expect(() => new Registry({ templates: [DOMAIN_TEMPLATE, DOMAIN_TEMPLATE], attributions: [ATTR], blocklist: TERMS })).toThrow();
     expect(() => new Registry({ templates: [], attributions: [ATTR, ATTR], blocklist: TERMS })).toThrow();
+  });
+});
+
+describe("internal verdict labels never leak", () => {
+  const PUBLIC_SIGNALS: readonly PublicSignal[] = ["consistent", "no_signals", "caution", "high_caution"];
+  const INTERNAL_LABELS = ["benign", "unknown", "suspicious", "malicious"] as const;
+  const INTERNAL_RE = /\b(benign|unknown|suspicious|malicious)\b/i;
+
+  const ALL_SIGNALS_TEMPLATE: TemplateDef = {
+    id: "test.signal.v1",
+    signal_levels: [...PUBLIC_SIGNALS],
+    text: "Observed domain {domain} at ledger {ledger}.",
+    slots: { domain: "domain", ledger: "ledger" },
+    attribution: "attr_v1",
+    status: "counsel_approved",
+  };
+
+  it.each(PUBLIC_SIGNALS)("renders %s using only public signal names and no internal verdict labels", (signalLevel) => {
+    const r = renderer([ALL_SIGNALS_TEMPLATE]).render(domainRequest({ templateId: ALL_SIGNALS_TEMPLATE.id, signalLevel }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(PUBLIC_SIGNALS).toContain(r.statement.signalLevel);
+    expect(r.statement.signalLevel).toBe(signalLevel);
+    expect(INTERNAL_RE.test(r.statement.text)).toBe(false);
+    expect(INTERNAL_RE.test(r.statement.attribution)).toBe(false);
+    expect(INTERNAL_RE.test(r.statement.signalLevel ?? "")).toBe(false);
+  });
+
+  it.each(INTERNAL_LABELS)("rejects internal verdict label %j in template signal_levels", (label) => {
+    const t: TemplateDef = { ...ALL_SIGNALS_TEMPLATE, id: `test.bad_${label}.v1`, signal_levels: [label] };
+    const reg = new Registry({ templates: [t], attributions: [ATTR], blocklist: TERMS });
+    expect(reg.lint().some((p) => p.msg.includes("unknown signal level"))).toBe(true);
+    const created = Renderer.create(reg, CONFIG);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const r = created.value.render(domainRequest({ templateId: t.id, signalLevel: label as unknown as PublicSignal }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe("invalid_template");
+    expect(r).not.toHaveProperty("statement");
+  });
+
+  it.each(INTERNAL_LABELS)("fails closed when internal verdict label %j is passed as signalLevel", (label) => {
+    const r = renderer([ALL_SIGNALS_TEMPLATE]).render(
+      domainRequest({ templateId: ALL_SIGNALS_TEMPLATE.id, signalLevel: label as unknown as PublicSignal }),
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe("level_not_allowed");
+    expect(r).not.toHaveProperty("statement");
   });
 });
