@@ -25,6 +25,23 @@ describe("analyze status", () => {
     }
   });
 
+  it("truncated and invalid-padding base64 fixtures fail loud with decode_failed", () => {
+    for (const name of [
+      "hostile/truncated_xdr.json",
+      "hostile/invalid_base64_padding.json",
+      "hostile/missing_base64_padding.json",
+      "hostile/excess_base64_padding.json",
+      "hostile/noncanonical_base64_pad_bits.json",
+    ]) {
+      const r = run(name);
+      expect(r.status, name).toBe("unanalyzable");
+      expect(r.unanalyzableReason, name).toBe("decode_failed");
+      expect(r.txHash, name).toBeNull();
+      expect(r.operationCount, name).toBe(0);
+      expect(r.notChecked, name).toEqual(["NC-DECODE"]);
+    }
+  });
+
   it("an empty passphrase is unanalyzable", () => {
     expect(run("benign/payment_native.json").status).not.toBe("unanalyzable");
     const f = JSON.parse(readFileSync(new URL("benign/payment_native.json", FIXTURES), "utf8")) as { xdr: string };
@@ -83,15 +100,19 @@ describe("analyze status", () => {
 });
 
 describe("finding order", () => {
-  const f = (severity: Finding["severity"], operationIndex: number | null): Finding => ({
-    code: "G-NETWORK-UNKNOWN",
+  const f = (
+    severity: Finding["severity"],
+    operationIndex: number | null,
+    code: Finding["code"] = "G-NETWORK-UNKNOWN",
+  ): Finding => ({
+    code,
     severity,
     operationIndex,
     facts: {},
     statement: null,
   });
 
-  it("orders by severity, then operation, and never drops any", () => {
+  it("orders by severity, then code, and never drops any", () => {
     const many = Array.from({ length: 200 }, (_, i) => f(i % 2 ? "info" : "critical", 199 - i));
     const ordered = orderFindings(many);
     expect(ordered).toHaveLength(200);
@@ -102,5 +123,34 @@ describe("finding order", () => {
       "high",
       "low",
     ]);
+  });
+
+  it("orders mixed severities by severity then deterministically by code, with no truncation", () => {
+    const findings = [
+      f("info", null, "G-NETWORK-UNKNOWN"),
+      f("medium", 2, "G-NO-EXPIRY"),
+      f("high", 1, "G-TRUST-FLAGGED"),
+      f("critical", 3, "G-SIGNER-ADDED"),
+      f("high", 0, "G-CONTRACT-FLAGGED"),
+      f("high", 4, "G-DEST-FLAGGED"),
+    ];
+    const expected = [
+      ["critical", "G-SIGNER-ADDED"],
+      ["high", "G-CONTRACT-FLAGGED"],
+      ["high", "G-DEST-FLAGGED"],
+      ["high", "G-TRUST-FLAGGED"],
+      ["medium", "G-NO-EXPIRY"],
+      ["info", "G-NETWORK-UNKNOWN"],
+    ];
+    const ordered = orderFindings(findings);
+    expect(ordered).toHaveLength(findings.length);
+    expect(ordered.map((x) => [x.severity, x.code])).toEqual(expected);
+
+    // Independent of input order and identical across repeated runs.
+    const reversed = orderFindings([...findings].reverse());
+    expect(reversed.map((x) => [x.severity, x.code])).toEqual(expected);
+    for (let i = 0; i < 5; i++) {
+      expect(orderFindings(findings).map((x) => [x.severity, x.code])).toEqual(expected);
+    }
   });
 });

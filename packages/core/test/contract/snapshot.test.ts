@@ -130,8 +130,60 @@ describe("snapshot rejection", () => {
     expect(checkSnapshot(vector.snapshot, opts({ minVersion: 1 })).ok).toBe(true);
   });
 
+  it("rejects a re-signed older snapshot and accepts one at or above the floor", () => {
+    const atFloor = signedBy({ ...clone(), version: 2 }, testKey);
+    const newer = signedBy({ ...clone(), version: 3 }, testKey);
+    const older = signedBy({ ...clone(), version: 1 }, testKey);
+
+    expect(checkSnapshot(older, opts({ minVersion: 2 }))).toEqual({ ok: false, reason: "rollback" });
+    expect(checkSnapshot(atFloor, opts({ minVersion: 2 })).ok).toBe(true);
+    const accepted = checkSnapshot(newer, opts({ minVersion: 2 }));
+    expect(accepted.ok).toBe(true);
+    if (accepted.ok) expect(accepted.snapshot.version).toBe(3);
+  });
+
+  it.each([
+    ["fractional version", { ...vector.snapshot, version: 1.5 }],
+    ["zero version", { ...vector.snapshot, version: 0 }],
+    ["negative version", { ...vector.snapshot, version: -1 }],
+    ["numeric string version", { ...vector.snapshot, version: "1" }],
+    ["null version", { ...vector.snapshot, version: null }],
+  ])("rejects a malformed version (%s) even with a version floor", (_n, raw) => {
+    expect(checkSnapshot(raw, opts({ minVersion: 2 }))).toEqual({ ok: false, reason: "malformed" });
+  });
+
   it("checks the network before the version floor", () => {
     expect(checkSnapshot(vector.snapshot, opts({ network: "testnet", minVersion: 99 }))).toEqual({ ok: false, reason: "network_mismatch" });
+  });
+
+  it("supports dual-pinned keys and selects the key by key_id", () => {
+    const keyA = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(9));
+    const keyB = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(10));
+    const keyC = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(11));
+    const pinnedKeys = {
+      "key-a": keyA.rawPublicKey(),
+      "key-b": keyB.rawPublicKey(),
+    };
+    const dualOpts = { ...opts(), pinnedKeys };
+
+    const byA = signedBy({ ...clone(), key_id: "key-a" }, keyA);
+    const byB = signedBy({ ...clone(), key_id: "key-b" }, keyB);
+    expect(checkSnapshot(byA, dualOpts).ok).toBe(true);
+    expect(checkSnapshot(byB, dualOpts).ok).toBe(true);
+
+    // A valid signature does not help when key_id names an unpinned key.
+    const byC = signedBy({ ...clone(), key_id: "key-c" }, keyC);
+    expect(checkSnapshot(byC, dualOpts)).toEqual({ ok: false, reason: "unknown_key" });
+
+    // key_id selects the key: a signature by the other pinned key must not pass.
+    expect(checkSnapshot(signedBy({ ...clone(), key_id: "key-a" }, keyB), dualOpts)).toEqual({
+      ok: false,
+      reason: "bad_signature",
+    });
+    expect(checkSnapshot(signedBy({ ...clone(), key_id: "key-b" }, keyA), dualOpts)).toEqual({
+      ok: false,
+      reason: "bad_signature",
+    });
   });
 
   it.each([

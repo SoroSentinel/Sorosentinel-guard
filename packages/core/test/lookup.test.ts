@@ -177,6 +177,24 @@ describe("snapshot states", () => {
     expect(r.notChecked).toContain("NC-COUNTERPARTY-SIGNALS");
   });
 
+  it("rejects a testnet snapshot for a public transaction before trusting its findings", () => {
+    const testnet = snapshot("testnet", [["account", OTHER]]);
+    const r = run("benign/payment_native.json", withSnapshot(testnet));
+    expect(r.network).toBe("public");
+    expect(r.snapshotStatus).toBe("network_mismatch");
+    expect(r.snapshotVersion).toBeUndefined();
+    expect(r.status).toBe("partial");
+    expect(r.notChecked).toContain("NC-COUNTERPARTY-SIGNALS");
+    expect(r.findings).toEqual([]);
+  });
+
+  it("accepts a matching-network snapshot and reports its findings", () => {
+    const r = run("benign/payment_native.json", withSnapshot(snapshot("public", [["account", OTHER]])));
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.snapshotVersion).toBe(1);
+    expect(r.findings.map((f) => f.code)).toEqual(["G-DEST-FLAGGED"]);
+  });
+
   it("unknown network: not_applicable", () => {
     const r = run("hostile/unknown_network.json", withSnapshot(snapshot("public", [])));
     expect(r.snapshotStatus).toBe("not_applicable");
