@@ -611,10 +611,11 @@ async function allowances(io: Io, values: Values, positionals: string[]): Promis
 
 // ---------------------------------------------------------------- snapshot
 
-/** `snapshot fetch`: download the published snapshot, verify it, and only then save it. */
+/** `snapshot fetch` and `snapshot verify`: download or verify a signed snapshot against a pinned key. */
 async function snapshot(io: Io, values: Values, positionals: string[]): Promise<number> {
   const sub = positionals[0];
   if (sub === undefined || sub === "help") return print(io, T.snapshotFetchUsage + "\n");
+  if (sub === "verify") return snapshotVerify(io, values, positionals.slice(1));
   if (sub !== "fetch") throw new CliError(EXIT.usage, "unknown_command", T.snapshotUnknownSub(sub.slice(0, 32)));
   const settings = readSettings(io, values, true);
 
@@ -670,6 +671,64 @@ async function snapshot(io: Io, values: Values, positionals: string[]): Promise<
     );
   } else if (out !== "-") {
     io.out(T.snapshotWrote(out, check.snapshot.version, check.snapshot.key_id) + "\n");
+  }
+  return EXIT.noIssues;
+}
+
+/** `snapshot verify`: verify a local snapshot file against a pinned key, exiting 5 on any failure. */
+function snapshotVerify(io: Io, values: Values, positionals: string[]): number {
+  if (positionals.length > 1) throw new CliError(EXIT.usage, "too_many_inputs", T.tooManyInputs);
+  const settings = readSettings(io, values, true);
+  const filePath = positionals[0] ?? settings.snapshot?.path ?? undefined;
+  if (positionals.length === 1 && settings.snapshot?.path !== null && settings.snapshot?.path !== undefined) {
+    throw new CliError(EXIT.usage, "too_many_inputs", T.tooManyInputs);
+  }
+  if (filePath === undefined || filePath.trim() === "") {
+    throw new CliError(EXIT.usage, "bad_option", T.snapshotVerifyUsage);
+  }
+
+  const network = resolveNetwork(settings.networkFlag, null, io.env["SOROSENTINEL_NETWORK"]);
+  if (!network.ok) {
+    throw network.error === "unknown_name"
+      ? new CliError(EXIT.usage, "unknown_network", T.unknownNetwork(network.value.slice(0, 64)))
+      : new CliError(EXIT.usage, "network_conflict", T.networkConflict(network.flag, network.input));
+  }
+  const name = networkName(network.passphrase);
+  if (name !== "public" && name !== "testnet") throw new CliError(EXIT.config, "snapshot_network", T.snapshotNetworks);
+  if (settings.snapshot === null) throw new CliError(EXIT.usage, "snapshot_without_pin", T.snapshotNeedsPin);
+  const pins = settings.snapshot;
+
+  const file = readSnapshot(io, filePath);
+  if (!file.ok) throw fileError(filePath, file.reason, MAX_SNAPSHOT_BYTES);
+
+  const check = checkSnapshot(file.data, {
+    pinnedKeys: pins.pins,
+    network: name,
+    asOf: settings.asOf,
+    maxAgeSeconds: pins.maxAge,
+    ...(pins.minVersion === undefined ? {} : { minVersion: pins.minVersion }),
+  });
+  if (!check.ok) {
+    throw new CliError(EXIT.config, "snapshot_rejected", T.snapshotFileRejected(SNAPSHOT_LABEL[check.reason], SNAPSHOT_HINT[check.reason] ?? null));
+  }
+
+  if (settings.json) {
+    io.out(
+      jsonify({
+        schema: "sorosentinel.cli.snapshot/1",
+        exitCode: EXIT.noIssues,
+        network: name,
+        version: check.snapshot.version,
+        key_id: check.snapshot.key_id,
+        generated_at: check.snapshot.generated_at,
+        ruleset_version: check.snapshot.ruleset_version,
+        entries: check.snapshot.entries.length,
+        bytes: file.bytes,
+        path: filePath,
+      }) + "\n",
+    );
+  } else {
+    io.out(T.snapshotVerified(filePath, check.snapshot.version, check.snapshot.entries.length, check.snapshot.key_id) + "\n");
   }
   return EXIT.noIssues;
 }

@@ -233,17 +233,22 @@ Run "sorosentinel help" for every option.`,
   insecureUrl: (flag: string) => `${flag} must be an https URL (http is allowed only for localhost).`,
   badUrl: (flag: string) => `${flag} is not a valid URL.`,
   snapshotUrlAndFile: "Pass --snapshot or --snapshot-url, not both.",
-  snapshotFetchUsage: 'Usage: sorosentinel snapshot fetch --pin <id>=<key> [--network public] [--out <path>]',
+  snapshotFetchUsage:
+    "Usage:\n  sorosentinel snapshot fetch --pin <id>=<key> [--network public] [--out <path>]\n  sorosentinel snapshot verify <file> --pin <id>=<key> [--network public] [--max-age <sec>]",
+  snapshotVerifyUsage: "Usage: sorosentinel snapshot verify <file> --pin <id>=<key> [--network public] [--max-age <sec>]",
   snapshotUnknownSub: (sub: string) =>
-    `Unknown "snapshot" subcommand "${sub}". The only one is "fetch". Run "sorosentinel help".`,
+    `Unknown "snapshot" subcommand "${sub}". Use "fetch" or "verify". Run "sorosentinel help".`,
   snapshotNeedsPin:
     "Pinning a key is required: without one the downloaded file cannot be verified, so it would not be trustworthy. Add --pin <id>=<key>.",
   snapshotNetworks: "Signed snapshots are published for public and testnet only.",
   snapshotUnreachable: (reason: string) =>
     `Could not download the signed snapshot (${reason}). Nothing was analyzed with it; check the URL and the connection.`,
   snapshotRejected: (label: string, hint: string | null) => `The downloaded snapshot was not used: ${label}.${hint === null ? "" : ` ${hint}`}`,
+  snapshotFileRejected: (label: string, hint: string | null) => `The snapshot file was rejected: ${label}.${hint === null ? "" : ` ${hint}`}`,
   snapshotWrote: (path: string, version: number, keyId: string) =>
     `Saved ${path}: version ${version}, key ${keyId}, signature verified against your pinned key.`,
+  snapshotVerified: (path: string, version: number, entries: number, keyId: string) =>
+    `Verified ${path}: version ${version}, ${entries} ${entries === 1 ? "entry" : "entries"}, key ${keyId}, signature verified against your pinned key.`,
   snapshotNoWriter: "This build cannot write files; pass --out - to print the snapshot instead.",
 
   // Address book (--known).

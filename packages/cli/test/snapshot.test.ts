@@ -292,3 +292,95 @@ describe("check --snapshot-url", () => {
     expect(offline.err).toContain("network error");
   });
 });
+
+describe("snapshot verify", () => {
+  it("exits 0 and prints version and entry count for a valid local snapshot", async () => {
+    const valid = signedSnapshot({ version: 7 });
+    const r = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF], {
+      files: { "snap.json": JSON.stringify(valid) },
+    });
+    expect(r.code).toBe(EXIT.noIssues);
+    expect(r.err).toBe("");
+    expect(r.out).toContain("version 7");
+    expect(r.out).toContain("0 entries");
+    expect(r.out).toContain("test-key-1");
+
+    const j = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF, "--json"], {
+      files: { "snap.json": JSON.stringify(valid) },
+    });
+    expect(j.code).toBe(EXIT.noIssues);
+    const doc = JSON.parse(j.out) as { exitCode: number; version: number; entries: number; key_id: string; path: string };
+    expect(doc).toMatchObject({ exitCode: 0, version: 7, entries: 0, key_id: "test-key-1", path: "snap.json" });
+  });
+
+  it("exits 5 on bad signature", async () => {
+    const tampered = signedSnapshot({ version: 4 });
+    tampered.signature = btoa(String.fromCharCode(...new Uint8Array(64).fill(1)));
+    const r = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF], {
+      files: { "snap.json": JSON.stringify(tampered) },
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("signature does not verify");
+  });
+
+  it("exits 5 on wrong pin", async () => {
+    const r = await run(["snapshot", "verify", "snap.json", "--pin", `other=${"a".repeat(64)}`, "--as-of", AS_OF], {
+      files: { "snap.json": JSON.stringify(signedSnapshot()) },
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("not pinned");
+  });
+
+  it("exits 5 on stale timestamp", async () => {
+    const r = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF], {
+      files: { "snap.json": JSON.stringify(signedSnapshot({ generated_at: "2026-10-26T00:00:00Z" })) },
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("older than the maximum age");
+  });
+
+  it("exits 5 on malformed JSON or non-snapshot JSON", async () => {
+    const badJson = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF], {
+      files: { "snap.json": "{not valid json" },
+    });
+    expect(badJson.code).toBe(EXIT.config);
+    expect(badJson.out).toBe("");
+    expect(badJson.err).toContain("not a SoroSentinel snapshot file");
+
+    const notSnapshot = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF], {
+      files: { "snap.json": '{"entries": []}' },
+    });
+    expect(notSnapshot.code).toBe(EXIT.config);
+    expect(notSnapshot.out).toBe("");
+    expect(notSnapshot.err).toContain("not a SoroSentinel snapshot file");
+  });
+
+  it("exits 5 on missing file, rollback, or network mismatch", async () => {
+    const missing = await run(["snapshot", "verify", "nope.json", "--pin", PIN], {});
+    expect(missing.code).toBe(EXIT.config);
+    expect(missing.err).toContain("File not found");
+
+    const rollback = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF, "--min-version", "5"], {
+      files: { "snap.json": JSON.stringify(signedSnapshot({ version: 3 })) },
+    });
+    expect(rollback.code).toBe(EXIT.config);
+    expect(rollback.err).toContain("lower than --min-version");
+
+    const wrongNet = await run(["snapshot", "verify", "snap.json", "--pin", PIN, "--as-of", AS_OF], {
+      files: { "snap.json": JSON.stringify(signedSnapshot({ network: "testnet" })) },
+    });
+    expect(wrongNet.code).toBe(EXIT.config);
+    expect(wrongNet.err).toContain("another network");
+  });
+
+  it("exits 2 when file or pin is missing", async () => {
+    const noFile = await run(["snapshot", "verify", "--pin", PIN], {});
+    expect(noFile.code).toBe(EXIT.usage);
+    const noPin = await run(["snapshot", "verify", "snap.json"], { files: { "snap.json": "{}" } });
+    expect(noPin.code).toBe(EXIT.usage);
+    expect(noPin.err).toContain("Pinning a key is required");
+  });
+});
