@@ -25,12 +25,23 @@ const expect = (ok, what) => {
 const work = await mkdtemp(join(tmpdir(), "sorosentinel-smoke-"));
 try {
   const packed = JSON.parse(execFileSync("npm", ["pack", dist, "--json", "--pack-destination", work], { encoding: "utf8" }));
+  const tarball = join(work, packed[0].filename);
   const files = packed[0].files.map((f) => f.path).sort();
-  expect(files.includes("bin/sorosentinel.js") && files.includes("bin/sorosentinel-mcp.js"), `tarball has both bins (${files.length} files)`);
+  const required = ["package.json", "README.md", "LICENSE", "bin/sorosentinel.js", "bin/sorosentinel-mcp.js"];
+  const missing = required.filter((f) => !files.includes(f));
+  expect(missing.length === 0, `tarball has all required runtime files (${files.length} files${missing.length === 0 ? "" : `; missing: ${missing.join(", ")}`})`);
   expect(!files.some((f) => f.endsWith(".ts") || f.startsWith("src/") || f.startsWith("test/")), "tarball has no TypeScript source or tests");
 
+  const tarListing = execFileSync("tar", ["-tzvf", tarball], { encoding: "utf8" }).trim().split("\n").filter(Boolean);
+  const symlinks = tarListing.filter((line) => line.startsWith("l") || line.includes(" -> "));
+  expect(symlinks.length === 0, `tarball has zero symlinks (${symlinks.length} found)`);
+
+  const packedManifest = JSON.parse(execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf8" }));
+  const hasWorkspaceDep = Object.values(packedManifest.dependencies ?? {}).some((v) => String(v).startsWith("workspace:"));
+  expect(!hasWorkspaceDep, "packed package.json has no workspace: dependencies");
+
   await writeFile(join(work, "package.json"), JSON.stringify({ name: "smoke", private: true }));
-  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", join(work, packed[0].filename)], { cwd: work, stdio: "inherit" });
+  execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", tarball], { cwd: work, stdio: "inherit" });
 
   const bin = (name) => join(work, "node_modules", ".bin", name);
   const run = (name, args, input) => spawnSync(bin(name), args, { input, encoding: "utf8", env: { ...process.env, SOROSENTINEL_KNOWN: "", SOROSENTINEL_NETWORK: "" } });
@@ -38,8 +49,29 @@ try {
   const v = run("sorosentinel", ["--version"]);
   expect(v.status === 0 && v.stdout.trim() === `sorosentinel ${packed[0].version}`, `--version prints ${v.stdout.trim()}`);
 
+  const help = run("sorosentinel", ["--help"]);
+  expect(help.status === 0 && help.stdout.includes("Exit codes"), "--help exits 0 offline");
+
   const codes = run("sorosentinel", ["codes"]);
   expect(codes.status === 0 && codes.stdout.includes("G-SIGNER-ADDED"), "codes lists finding codes");
+
+  const codesJson = run("sorosentinel", ["codes", "--json"]);
+  let codesDoc = null;
+  try {
+    codesDoc = codesJson.stdout ? JSON.parse(codesJson.stdout) : null;
+  } catch {
+    codesDoc = null;
+  }
+  expect(
+    codesJson.status === 0 &&
+      codesDoc !== null &&
+      codesDoc.schema === "sorosentinel.cli.codes/1" &&
+      typeof codesDoc.findings === "object" &&
+      "G-SIGNER-ADDED" in codesDoc.findings &&
+      typeof codesDoc.notChecked === "object" &&
+      "NC-SIMULATION" in codesDoc.notChecked,
+    "codes --json exits 0 offline with finding and not-checked codes",
+  );
 
   const fixture = JSON.parse(await readFile(join(repoRoot, "fixtures/tx/benign/payment_native.json"), "utf8"));
   const check = run("sorosentinel", ["check", "--json"], fixture.xdr);

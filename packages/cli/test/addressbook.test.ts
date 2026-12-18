@@ -1,26 +1,34 @@
 import { Keypair, StrKey } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
-import { checkBook, parseBook } from "../src/addressbook.ts";
+import { checkBook, MAX_ENTRIES, parseBook } from "../src/addressbook.ts";
+import { MAX_INPUT_BYTES } from "../src/io.ts";
 import { EXIT } from "../src/main.ts";
 import { grindLookalike } from "./grind.ts";
 import { AS_OF, fixture, run } from "./helpers.ts";
 
 const DEST = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U";
 const SOURCE = "GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR";
+const CONTRACT = StrKey.encodeContract(new Uint8Array(32).fill(7));
 const LOOKALIKE = grindLookalike(DEST);
 const payment = fixture("tx/benign", "payment_native");
 const args = ["check", "--as-of", AS_OF, "-f", "tx.json", "-k", "book.txt"];
 const files = (book: string) => ({ "tx.json": JSON.stringify(payment), "book.txt": book });
 
+function corruptChecksum(strKey: string): string {
+  const last = strKey[strKey.length - 1];
+  return strKey.slice(0, -1) + (last === "A" ? "B" : "A");
+}
+
 describe("parseBook", () => {
-  it("reads addresses, labels and comments; normalizes muxed accounts", () => {
+  it("reads G..., C... and M... addresses, labels and comments; normalizes muxed accounts", () => {
     const muxed = StrKey.encodeMed25519PublicKey(Uint8Array.from([...StrKey.decodeEd25519PublicKey(SOURCE), 0, 0, 0, 0, 0, 0, 0, 7]));
-    const r = parseBook(`# contacts\n\n${DEST}  Exchange  deposit\n${muxed} me # muxed\n${DEST} again\r\n`);
+    const r = parseBook(`# contacts\n\n${DEST}  Exchange  deposit\n${CONTRACT} Swap router\n${muxed} me # muxed\n${DEST} again\r\n`);
     expect(r).toEqual({
       ok: true,
       entries: [
         { address: DEST, label: "Exchange deposit" },
+        { address: CONTRACT, label: "Swap router" },
         { address: SOURCE, label: "me" },
       ],
       duplicates: 1,
@@ -29,6 +37,28 @@ describe("parseBook", () => {
 
   it("names the first bad line", () => {
     expect(parseBook(`${DEST}\nGNOTANADDRESS\n`)).toEqual({ ok: false, error: "bad_line", line: 2 });
+  });
+
+  it.each([
+    ["corrupted G... checksum", corruptChecksum(DEST)],
+    ["corrupted C... checksum", corruptChecksum(CONTRACT)],
+    [
+      "corrupted M... checksum",
+      corruptChecksum(
+        StrKey.encodeMed25519PublicKey(Uint8Array.from([...StrKey.decodeEd25519PublicKey(SOURCE), 0, 0, 0, 0, 0, 0, 0, 7])),
+      ),
+    ],
+    ["pre-auth tx StrKey (T...)", StrKey.encodePreAuthTx(new Uint8Array(32).fill(1))],
+    ["sha256 hash StrKey (X...)", StrKey.encodeSha256Hash(new Uint8Array(32).fill(2))],
+    ["liquidity pool StrKey (L...)", StrKey.encodeLiquidityPool(new Uint8Array(32).fill(3))],
+    ["claimable balance StrKey (B...)", StrKey.encodeClaimableBalance(new Uint8Array(33).fill(4))],
+    ["truncated G...", DEST.slice(0, 30)],
+    ["lowercase g...", DEST.toLowerCase()],
+    ["corrupt JSON object", '{"address": "GCATS...'],
+    ["valid JSON instead of address book", JSON.stringify([{ address: DEST, label: "x" }])],
+    ["binary / NUL bytes", "\u0000\u0001\u0002"],
+  ] as const)("rejects invalid StrKey or corrupt content: %s", (_label, line) => {
+    expect(parseBook(`${DEST} valid\n${line}\n`)).toEqual({ ok: false, error: "bad_line", line: 2 });
   });
 
   it("refuses a file containing a secret key", () => {
@@ -41,9 +71,22 @@ describe("parseBook", () => {
     expect(Date.now() - start).toBeLessThan(1000);
   });
 
-  it("strips control and bidi characters from labels", () => {
-    const r = parseBook(`${DEST} Ex‮change\u0007`);
-    expect(r.ok && r.entries[0]?.label).toBe("Exchange");
+  it("strips control, ANSI escape, and bidi characters from labels and caps length at 64", () => {
+    const r = parseBook(`${DEST} \u001b[31mEx\u202e\u2066\u2067\u2068\u2069change\u0007\u0000\u007f`);
+    expect(r.ok && r.entries[0]?.label).toBe("[31mExchange");
+    const long = parseBook(`${DEST} ${"a".repeat(100)}`);
+    expect(long.ok && long.entries[0]?.label).toBe("a".repeat(64));
+  });
+
+  it("rejects more than MAX_ENTRIES distinct addresses", () => {
+    const lines: string[] = [];
+    for (let i = 0; i <= MAX_ENTRIES; i++) {
+      const raw = new Uint8Array(32);
+      raw[0] = (i >> 8) & 0xff;
+      raw[1] = i & 0xff;
+      lines.push(StrKey.encodeContract(raw));
+    }
+    expect(parseBook(lines.join("\n"))).toEqual({ ok: false, error: "too_many", max: MAX_ENTRIES });
   });
 });
 
@@ -114,11 +157,29 @@ describe("check --known", () => {
   it.each([
     [{ "tx.json": JSON.stringify(payment) }, "File not found: book.txt"],
     [{ "tx.json": JSON.stringify(payment), "book.txt": "DIR" }, "is a directory"],
+    [{ "tx.json": JSON.stringify(payment), "book.txt": "EACCES" }, "Cannot read"],
     [files(`${DEST}\nnot-an-address\n`), "line 2 does not start with a valid"],
+    [files(`${DEST}\n${corruptChecksum(DEST)}\n`), "line 2 does not start with a valid"],
+    [files('{"entries": [corrupt'), "line 1 does not start with a valid"],
+    [files(JSON.stringify({ address: DEST })), "line 1 does not start with a valid"],
+    [files("a".repeat(MAX_INPUT_BYTES + 1)), "larger than"],
   ] as const)("configuration error → exit 5: %#", async (f, message) => {
     const r = await run(args, { files: { ...f } });
     expect(r.code).toBe(EXIT.config);
     expect(r.err).toContain(message);
+  });
+
+  it("strips control and bidi characters from labels in CLI human and JSON output", async () => {
+    const hostileLabel = "Ex\u202echange\u0007\u2066Vault\u2069";
+    const human = await run(args, { files: files(`${LOOKALIKE} ${hostileLabel}\n${SOURCE} me\u0007\n`) });
+    expect(human.code).toBe(EXIT.findings);
+    expect(human.out).toContain("(ExchangeVault)");
+    expect(human.out).not.toMatch(/[\u0000-\u0008\u000B-\u001A\u202A-\u202E\u2066-\u2069]/);
+
+    const json = await run([...args, "--json"], { files: files(`${LOOKALIKE} ${hostileLabel}\n`) });
+    expect(json.code).toBe(EXIT.findings);
+    expect(json.out).toContain('"ExchangeVault"');
+    expect(json.out).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
   });
 
   it("a secret key in the book is refused and never echoed", async () => {

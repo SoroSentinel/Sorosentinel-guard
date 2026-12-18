@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { Keypair, Networks } from "@stellar/stellar-sdk/base";
+import { Keypair, Networks, StrKey, xdr } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { compileBlocklist, findBlockedTerms, parseBlocklistYaml } from "../../core/src/wording/blocklist.ts";
@@ -315,11 +315,124 @@ describe("output", () => {
     expect((await run(["check", payment.xdr], { stdoutIsTTY: true })).out).toContain(esc);
     expect((await run(["check", payment.xdr], { stdoutIsTTY: true, env: { NO_COLOR: "1" } })).out).not.toContain(esc);
     expect((await run(["check", payment.xdr, "--no-color"], { stdoutIsTTY: true })).out).not.toContain(esc);
+    expect((await run(["check", payment.xdr, "--no-color"], { stdoutIsTTY: true, env: { FORCE_COLOR: "1" } })).out).not.toContain(esc);
     expect((await run(["check", payment.xdr])).out).not.toContain(esc);
+  });
+
+  it("NO_COLOR=1 and --no-color emit zero ANSI escape bytes across all subcommands", async () => {
+    const esc = "\u001b[";
+    const account = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(1)).publicKey();
+    const contractId = StrKey.encodeContract(new Uint8Array(32).fill(9));
+    const pubKey = xdr.PublicKey.publicKeyTypeEd25519(StrKey.decodeEd25519PublicKey(account));
+    const accountKey = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: pubKey })).toXdr("base64");
+    const accountEntry = xdr.LedgerEntryData.account(
+      new xdr.AccountEntry({
+        accountId: pubKey,
+        balance: 1_000_000_000n,
+        seqNum: 42n,
+        numSubEntries: 0,
+        inflationDest: null,
+        flags: 0,
+        homeDomain: "",
+        thresholds: new Uint8Array([1, 0, 0, 1]),
+        signers: [],
+        ext: xdr.AccountEntryExt.v0(),
+      }),
+    ).toXdr("base64");
+
+    const scAddr = xdr.ScAddress.scAddressTypeContract(xdr.ContractId.fromXdrObject(StrKey.decodeContract(contractId)));
+    const instKey = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: scAddr,
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent,
+      }),
+    ).toXdr("base64");
+    const sacData = xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: xdr.ExtensionPoint.v0(),
+        contract: scAddr,
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent,
+        val: xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({ executable: xdr.ContractExecutable.contractExecutableStellarAsset(), storage: null }),
+        ),
+      }),
+    ).toXdr("base64");
+
+    const fakeFetch = (_url: string, body: string): Promise<Response> => {
+      const req = JSON.parse(body) as { method: string; params?: { keys?: string[] } };
+      if (req.method === "getNetwork") return rpcReply({ passphrase: Networks.PUBLIC });
+      if (req.method === "getHealth") return rpcReply({ status: "healthy", latestLedger: 42, oldestLedger: 1, ledgerRetentionWindow: 42 });
+      if (req.method === "getLedgerEntries") {
+        const keys = req.params?.keys ?? [];
+        const entries = keys.includes(instKey)
+          ? [{ key: instKey, xdr: sacData, lastModifiedLedgerSeq: 41 }]
+          : [{ key: accountKey, xdr: accountEntry, lastModifiedLedgerSeq: 41 }];
+        return rpcReply({ latestLedger: 42, entries });
+      }
+      if (req.method === "getEvents") return rpcReply({ latestLedger: 42, events: [] });
+      return rpcReply({});
+    };
+
+    const authEntry = fixture("auth_entry/benign", "credential_address");
+    const cases: { name: string; argv: string[]; expectColorOnTty: boolean; opts?: Parameters<typeof run>[1] }[] = [
+      { name: "check (tx)", argv: ["check", "--as-of", AS_OF, takeover.xdr], expectColorOnTty: true },
+      { name: "check (auth entry)", argv: ["check", "--as-of", AS_OF, "-n", "testnet", authEntry.xdr], expectColorOnTty: true },
+      { name: "audit", argv: ["audit", account, "--rpc", "https://rpc.example"], expectColorOnTty: true, opts: { fetch: fakeFetch } },
+      {
+        name: "contract",
+        argv: ["contract", contractId, "--rpc", "https://rpc.example", "--scanner", "/bin/scan"],
+        expectColorOnTty: true,
+        opts: { fetch: fakeFetch },
+      },
+      { name: "allowances", argv: ["allowances", account, "--rpc", "https://rpc.example"], expectColorOnTty: true, opts: { fetch: fakeFetch } },
+      { name: "codes", argv: ["codes"], expectColorOnTty: false },
+      { name: "help", argv: ["help"], expectColorOnTty: false },
+      { name: "version", argv: ["version"], expectColorOnTty: false },
+      { name: "link", argv: ["link", payment.xdr], expectColorOnTty: false },
+      { name: "snapshot help", argv: ["snapshot", "help"], expectColorOnTty: false },
+    ];
+
+    for (const c of cases) {
+      if (c.expectColorOnTty) {
+        const tty = await run(c.argv, { ...c.opts, stdoutIsTTY: true });
+        expect(tty.out, `${c.name} should emit ANSI color on a TTY`).toContain(esc);
+      }
+      const noColorEnv = await run(c.argv, { ...c.opts, stdoutIsTTY: true, env: { NO_COLOR: "1" } });
+      expect(noColorEnv.out + noColorEnv.err, `${c.name} with NO_COLOR=1`).not.toContain(esc);
+
+      const noColorFlag = await run([...c.argv, "--no-color"], { ...c.opts, stdoutIsTTY: true });
+      expect(noColorFlag.out + noColorFlag.err, `${c.name} with --no-color`).not.toContain(esc);
+    }
   });
 
   it("strips control and bidi characters from a text memo", async () => {
     const r = await run(["check", "-f", "tx.json"], { files: { "tx.json": JSON.stringify(fixture("tx/hostile", "memo_required_destination")) } });
     expect(r.out).not.toMatch(/[\u0000-\u0008\u000B-\u001A‪-‮⁦-⁩]/);
+  });
+});
+
+describe("network flag normalization", () => {
+  it.each([
+    ["public", "public", Networks.PUBLIC],
+    ["mainnet", "public", Networks.PUBLIC],
+    ["pubnet", "public", Networks.PUBLIC],
+    ["testnet", "testnet", Networks.TESTNET],
+    ["futurenet", "futurenet", Networks.FUTURENET],
+    ["standalone", "standalone", Networks.STANDALONE],
+    ["local", "standalone", Networks.STANDALONE],
+    ["My Custom Network ; 2026", "custom network", "My Custom Network ; 2026"],
+  ] as const)("--network %j resolves to %s", async (flag, expectedName, expectedPassphrase) => {
+    const r = await run(["check", "--json", "--as-of", AS_OF, "--network", flag, payment.xdr]);
+    expect(r.err).toBe("");
+    const doc = JSON.parse(r.out) as { network: { name: string; passphrase: string; source: string } };
+    expect(doc.network).toEqual({ name: expectedName, passphrase: expectedPassphrase, source: "flag" });
+  });
+
+  it.each(["", "   ", "moonnet", " moonnet "])("rejects invalid or empty --network %j cleanly", async (flag) => {
+    const r = await run(["check", "--network", flag, payment.xdr]);
+    expect(r.code).toBe(EXIT.usage);
+    expect(r.err).toContain("Unknown network");
   });
 });

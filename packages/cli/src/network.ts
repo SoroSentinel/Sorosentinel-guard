@@ -27,9 +27,11 @@ export function networkName(passphrase: string): string {
 
 /** A name like `testnet`, or a literal passphrase (anything with a space or ";"). Null when neither. */
 export function passphraseFor(value: string): string | null {
-  const byName = BY_NAME[value.trim().toLowerCase()];
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const byName = BY_NAME[trimmed.toLowerCase()];
   if (byName !== undefined) return byName;
-  return /[\s;]/.test(value) ? value : null;
+  return /[\s;]/.test(trimmed) ? trimmed : null;
 }
 
 export type ResolvedNetwork =
