@@ -23,10 +23,10 @@ describe("every transaction fixture", () => {
   for (const f of [...fixtures("tx/benign"), ...fixtures("tx/hostile")]) {
     it(`${f.name}: renders, exits with a result code, never says safe`, async () => {
       const r = await run(["check", "--as-of", AS_OF, "-f", "tx.json"], { files: { "tx.json": JSON.stringify(f) } });
-      // Input that is not base64 at all is an input error, reported on stderr.
-      const notBase64 = r.code === EXIT.usage;
+      // Input that is not base64, or is over the size cap, is an input error reported on stderr.
+      const inputError = r.code === EXIT.usage;
       expect([EXIT.noIssues, EXIT.findings, EXIT.usage, EXIT.partial, EXIT.unanalyzable]).toContain(r.code);
-      if (notBase64) expect(r.err).toContain("Not base64");
+      if (inputError) expect(r.err).toMatch(/Not base64|Input is [0-9]+ characters/);
       else expect(r.err).toBe("");
       lint(r.out + r.err);
       // Offline and without a snapshot, nothing can be a complete check.
