@@ -3,7 +3,7 @@ import { snapshotPayload, type Snapshot } from "@sorosentinel/guard-core";
 import { describe, expect, it } from "vitest";
 
 import { EXAMPLES, LOOKALIKE_OF_DESTINATION, PAYMENT_DESTINATION, exampleById } from "../src/examples.ts";
-import { decodeShare, encodeShare, runPlayground } from "../src/run.ts";
+import { decodeShare, detectSecretKey, encodeShare, runPlayground } from "../src/run.ts";
 import type { PlaygroundSnapshot } from "../src/snapshot-config.ts";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
@@ -84,6 +84,35 @@ describe("input mistakes are failures with a message, and never shareable", () =
   it("a secret key is never echoed", async () => {
     const seed = example("secret").text();
     const out = await run(seed);
+    expect(JSON.stringify(out)).not.toContain(seed);
+  });
+
+  it("detects a pasted 56-char S... secret key immediately with zero network calls", async () => {
+    const seed = Keypair.random().secret();
+    expect(seed).toMatch(/^S[A-Z2-7]{55}$/);
+
+    const immediate = detectSecretKey(seed);
+    expect(immediate).not.toBeNull();
+    expect(immediate?.message).toContain("secret key (S...)");
+    expect(JSON.stringify(immediate)).not.toContain(seed);
+
+    let fetched = false;
+    const out = await runPlayground(
+      { text: seed, network: "input", bookText: "", now: NOW, useSnapshot: true },
+      {
+        config: CONFIG,
+        fetch: (() => {
+          fetched = true;
+          return Promise.reject(new Error("should not fetch"));
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(fetched).toBe(false);
+    expect(out.kind).toBe("failure");
+    expect(out.shareable).toBe(false);
+    if (out.kind === "failure") {
+      expect(out.view.message).toContain("secret key (S...)");
+    }
     expect(JSON.stringify(out)).not.toContain(seed);
   });
 

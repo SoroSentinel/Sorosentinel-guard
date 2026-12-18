@@ -2,7 +2,7 @@ import { NETWORKS, T, type NetworkChoice } from "@sorosentinel/guard-extension";
 import { node, renderFailure, renderResult } from "@sorosentinel/guard-extension/render";
 
 import { EXAMPLES, exampleById, type ExampleGroup } from "./examples.ts";
-import { decodeShare, encodeShare, runPlayground } from "./run.ts";
+import { decodeShare, detectSecretKey, encodeShare, runPlayground } from "./run.ts";
 import { PLAYGROUND_SNAPSHOT, isConfigured } from "./snapshot-config.ts";
 import { P } from "./strings.ts";
 
@@ -183,6 +183,15 @@ function loadShared(): void {
 applyText();
 buildExamples();
 ui.check.addEventListener("click", () => void check());
+ui.input.addEventListener("input", () => {
+  const warning = detectSecretKey(ui.input.value);
+  if (warning === null) return;
+  ui.input.value = "";
+  clearHash();
+  renderFailure(ui.result, warning);
+  ui.result.dataset["status"] = "failure";
+  ui.share.hidden = true;
+});
 ui.input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void check();
 });
