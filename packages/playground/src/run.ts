@@ -1,4 +1,4 @@
-import { classify } from "@sorosentinel/cli";
+import { classify, containsSecretSeed } from "@sorosentinel/cli";
 import {
   NETWORKS,
   failureView,
@@ -44,7 +44,24 @@ export interface PlaygroundDeps {
 
 const NO_NETWORK: typeof fetch = () => Promise.reject(new Error("the playground makes no network requests"));
 
+/**
+ * Detects an accidentally pasted Stellar secret key (`S...`) locally, with zero
+ * network calls, returning a failure view that never echoes the key.
+ */
+export function detectSecretKey(text: string): FailureView | null {
+  if (!containsSecretSeed(text) && classify(text).kind !== "secret_key") return null;
+  return failureView({
+    code: "secret_key",
+    message: P.secretKeyWarning.message,
+    note: P.secretKeyWarning.note,
+  });
+}
+
 export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps = {}): Promise<PlaygroundOutcome> {
+  const secretWarning = detectSecretKey(req.text);
+  if (secretWarning !== null) {
+    return { kind: "failure", view: secretWarning, shareable: false };
+  }
   const config = deps.config === undefined ? PLAYGROUND_SNAPSHOT : deps.config;
   const active = req.useSnapshot === true && isConfigured(config) ? config : null;
   const settings = {

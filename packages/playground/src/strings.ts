@@ -56,6 +56,10 @@ export const P = {
     intel: "Intel documentation",
   },
   unexpected: "The page hit an unexpected error and checked nothing. Reload and try again; if it repeats, please open an issue.",
+  secretKeyWarning: {
+    message: "Refused: the input contains a Stellar secret key (S...). It was cleared and never stored or sent.",
+    note: "SoroSentinel only needs the unsigned transaction. Anyone who has seen that key can control the account; if it was shared anywhere, move the funds to a new account.",
+  },
 } as const;
 
 export const EXAMPLE_TEXT = {
