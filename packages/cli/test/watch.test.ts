@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { compileBlocklist, findBlockedTerms, parseBlocklistYaml } from "../../core/src/wording/blocklist.ts";
 import { EXIT } from "../src/main.ts";
+import { runWatch } from "../src/watch.ts";
 import { AS_OF, run } from "./helpers.ts";
 
 const BLOCKED = compileBlocklist(
@@ -376,5 +377,142 @@ describe("sorosentinel watch", () => {
     const doc = JSON.parse(r.out) as { schema: string; error: { code: string } };
     expect(doc.schema).toBe("sorosentinel.cli.error/1");
     expect(doc.error.code).toBe("invalid_address");
+  });
+
+  it("backs off on transient RPC errors and resets interval on recovery", async () => {
+    const sleeps: number[] = [];
+    let n = 0;
+    const controller = new AbortController();
+    const fetchImpl = (async (_url: string, init?: RequestInit): Promise<Response> => {
+      const req = JSON.parse(String(init?.body ?? "{}")) as { method: string };
+      if (req.method === "getNetwork") return reply({ passphrase: Networks.PUBLIC });
+      n++;
+      if (n <= 3) throw new Error("ECONNRESET");
+      controller.abort();
+      return reply({
+        latestLedger: 200,
+        entries: [{ key: accountKey(ACCOUNT), xdr: xdr.LedgerEntryData.account(accountEntry(ACCOUNT)).toXdr("base64"), lastModifiedLedgerSeq: 41 }],
+      });
+    }) as typeof fetch;
+
+    let out = "";
+    const code = await runWatch({
+      address: ACCOUNT,
+      networkPassphrase: Networks.PUBLIC,
+      networkSource: "flag",
+      rpc: { url: RPC, display: RPC },
+      assets: [],
+      everyMs: 15_000,
+      statePath: STATE,
+      webhook: null,
+      exec: null,
+      timeoutMs: 1_000,
+      fetch: fetchImpl,
+      readFile: () => ({ ok: false, reason: "not_found" }),
+      writeFile: () => true,
+      run: null,
+      sleep: (ms) => {
+        sleeps.push(ms);
+        return Promise.resolve();
+      },
+      now: () => new Date(AS_OF),
+      out: (t) => {
+        out += t;
+      },
+      control: { stopped: false },
+      signal: controller.signal,
+    });
+
+    expect(code).toBe(EXIT.noIssues);
+    expect(sleeps).toEqual([30_000, 60_000, 120_000]);
+    const names = events(out).map((e) => e["event"]);
+    expect(names).toEqual(["watch_degraded", "watch_recovered", "baseline"]);
+    lint(out);
+  });
+
+  it("stops cleanly on AbortSignal even while sleeping between polls", async () => {
+    const controller = new AbortController();
+    const p = poller([{ ledger: 100, account: accountEntry(ACCOUNT) }]);
+    let out = "";
+    const code = await runWatch({
+      address: ACCOUNT,
+      networkPassphrase: Networks.PUBLIC,
+      networkSource: "flag",
+      rpc: { url: RPC, display: RPC },
+      assets: [],
+      everyMs: 60_000,
+      statePath: STATE,
+      webhook: null,
+      exec: null,
+      timeoutMs: 1_000,
+      fetch: ((url: string, init?: RequestInit) => p.fetch(url, String(init?.body ?? ""))) as typeof fetch,
+      readFile: () => ({ ok: false, reason: "not_found" }),
+      writeFile: () => true,
+      run: null,
+      sleep: () =>
+        new Promise<void>(() => {
+          queueMicrotask(() => controller.abort());
+        }),
+      now: () => new Date(AS_OF),
+      out: (t) => {
+        out += t;
+      },
+      control: { stopped: false },
+      signal: controller.signal,
+    });
+
+    expect(code).toBe(EXIT.noIssues);
+    expect(p.polls()).toBe(1);
+    expect(events(out).map((e) => e["event"])).toEqual(["baseline"]);
+  });
+
+  it("handles malformed ledger payloads without crashing and recovers on valid data", async () => {
+    let n = 0;
+    const controller = new AbortController();
+    const fetchImpl = (async (_url: string, init?: RequestInit): Promise<Response> => {
+      const req = JSON.parse(String(init?.body ?? "{}")) as { method: string };
+      if (req.method === "getNetwork") return reply({ passphrase: Networks.PUBLIC });
+      n++;
+      if (n === 1) return reply({ latestLedger: "not-a-number", entries: [] });
+      if (n === 2) return reply({ latestLedger: 101, entries: [{ key: accountKey(ACCOUNT), xdr: "not-valid-xdr!!!" }] });
+      if (n === 3) {
+        const trustXdr = trustEntry(ACCOUNT, { asset: asset4("USDC", key(4).publicKey()), balance: 1n, limit: 10n, flags: 1 }).xdr;
+        return reply({ latestLedger: 102, entries: [{ key: accountKey(ACCOUNT), xdr: trustXdr }] });
+      }
+      controller.abort();
+      return reply({
+        latestLedger: 103,
+        entries: [{ key: accountKey(ACCOUNT), xdr: xdr.LedgerEntryData.account(accountEntry(ACCOUNT)).toXdr("base64"), lastModifiedLedgerSeq: 41 }],
+      });
+    }) as typeof fetch;
+
+    let out = "";
+    const code = await runWatch({
+      address: ACCOUNT,
+      networkPassphrase: Networks.PUBLIC,
+      networkSource: "flag",
+      rpc: { url: RPC, display: RPC },
+      assets: [],
+      everyMs: 15_000,
+      statePath: STATE,
+      webhook: null,
+      exec: null,
+      timeoutMs: 1_000,
+      fetch: fetchImpl,
+      readFile: () => ({ ok: false, reason: "not_found" }),
+      writeFile: () => true,
+      run: null,
+      sleep: () => Promise.resolve(),
+      now: () => new Date(AS_OF),
+      out: (t) => {
+        out += t;
+      },
+      control: { stopped: false },
+      signal: controller.signal,
+    });
+
+    expect(code).toBe(EXIT.noIssues);
+    expect(events(out).map((e) => e["event"])).toEqual(["watch_degraded", "watch_recovered", "baseline"]);
+    lint(out);
   });
 });
