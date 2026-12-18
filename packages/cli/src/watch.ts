@@ -30,6 +30,7 @@ const FAILURES_BEFORE_DEGRADED = 3;
 // ~7 days at 5 s per ledger: RPC keeps about this much history.
 const HISTORY_GAP_LEDGERS = 120_960;
 const MAX_STATE_BYTES = 256 * 1024;
+const MAX_BACKOFF_MS = 5 * 60_000;
 const WEBHOOK_ATTEMPTS = 3;
 
 export interface WatchThresholds {
@@ -129,6 +130,7 @@ export interface WatchRequest {
   now: () => Date;
   out: (text: string) => void;
   control: { stopped: boolean };
+  signal?: AbortSignal;
 }
 
 export async function runWatch(req: WatchRequest): Promise<number> {
@@ -151,7 +153,9 @@ export async function runWatch(req: WatchRequest): Promise<number> {
     await runAction(req, line + "\n", base);
   };
 
-  while (!req.control.stopped) {
+  const stopped = (): boolean => req.control.stopped || req.signal?.aborted === true;
+
+  while (!stopped()) {
     const poll = await readSnapshot(req, address.normalized, assets);
     if (!poll.ok) {
       failures++;
@@ -190,10 +194,24 @@ export async function runWatch(req: WatchRequest): Promise<number> {
       failures = 0;
       lastLedger = next.ledger;
     }
-    if (req.control.stopped) break;
-    await req.sleep(req.everyMs);
+    if (stopped()) break;
+    const waitMs = failures === 0 ? req.everyMs : Math.min(req.everyMs * 2 ** Math.min(failures, 4), Math.max(req.everyMs, MAX_BACKOFF_MS));
+    await sleepUntilStopped(req.sleep, waitMs, req.signal);
   }
   return EXIT.noIssues;
+}
+
+function sleepUntilStopped(sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) return sleep(ms);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => resolve();
+    signal.addEventListener("abort", onAbort, { once: true });
+    void sleep(ms).then(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    });
+  });
 }
 
 // ---------------------------------------------------------------- state
