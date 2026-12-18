@@ -346,4 +346,38 @@ describe("render", () => {
     expect(() => new Registry({ templates: [DOMAIN_TEMPLATE, DOMAIN_TEMPLATE], attributions: [ATTR], blocklist: TERMS })).toThrow();
     expect(() => new Registry({ templates: [], attributions: [ATTR, ATTR], blocklist: TERMS })).toThrow();
   });
+
+  it.each(["unknown.template.v1", "", "__proto__", "constructor", "toString"])(
+    "fails closed on unregistered template id %j",
+    (templateId) => {
+      const reg = new Registry({ templates: [DOMAIN_TEMPLATE], attributions: [ATTR], blocklist: TERMS });
+      expect(reg.template(templateId)).toBeUndefined();
+      const r = renderer([DOMAIN_TEMPLATE]).render(domainRequest({ templateId }));
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.error.code).toBe("unknown_template");
+        expect(r).not.toHaveProperty("statement");
+        expect(r.facts).toMatchObject({ domain: "example.com", ledger: "1", as_of: "2026-10-26T14:02:00Z" });
+      }
+    },
+  );
+
+  it("fails closed on draft template IDs and draft attributions", () => {
+    const draftTemplate: TemplateDef = { ...DOMAIN_TEMPLATE, id: "test.draft.v1", status: "draft" };
+    const rDraft = renderer([draftTemplate]).render(domainRequest({ templateId: "test.draft.v1" }));
+    expect(rDraft.ok).toBe(false);
+    if (!rDraft.ok) {
+      expect(rDraft.error.code).toBe("not_approved");
+      expect(rDraft).not.toHaveProperty("statement");
+      expect(rDraft.facts).toMatchObject({ domain: "example.com", ledger: "1" });
+    }
+
+    const draftAttr: AttributionDef = { ...ATTR, status: "draft" };
+    const rDraftAttr = renderer([DOMAIN_TEMPLATE], [draftAttr]).render(domainRequest());
+    expect(rDraftAttr.ok).toBe(false);
+    if (!rDraftAttr.ok) {
+      expect(rDraftAttr.error.code).toBe("not_approved");
+      expect(rDraftAttr).not.toHaveProperty("statement");
+    }
+  });
 });

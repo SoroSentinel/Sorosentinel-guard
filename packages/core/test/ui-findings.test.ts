@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
 import type { AnalysisResult, AnalyzeContext } from "../src/analyze.ts";
 import { analyze } from "../src/index.ts";
 import type { AccountEffect, BalanceEffect } from "../src/effects/types.ts";
-import type { Finding, Severity } from "../src/rules/types.ts";
+import type { Finding, FindingCode, Severity } from "../src/rules/types.ts";
 import type { SimulationOutcome } from "../src/simulate/simulate.ts";
 import { compileBlocklist, findBlockedTerms, parseBlocklistYaml } from "../src/wording/blocklist.ts";
 import type { RenderResult, Statement } from "../src/wording/render.ts";
@@ -148,6 +148,51 @@ describe("what the issue asks the component to show", () => {
     expect(list.children.map((c) => data(c, "data-severity"))).toEqual(wanted);
   });
 
+  it("displays full tx hash, operation count, and all 10 findings without ellipsis or truncation", () => {
+    const txHash = "0123456789abcdef".repeat(4);
+    const entries: readonly [FindingCode, Severity][] = [
+      ["G-ACCOUNT-CONTROL", "critical"],
+      ["G-SIGNER-ADDED", "critical"],
+      ["G-CONTRACT-FLAGGED", "high"],
+      ["G-DEST-FLAGGED", "high"],
+      ["G-TRUST-FLAGGED", "medium"],
+      ["G-MEMO-REQUIRED", "medium"],
+      ["G-NO-EXPIRY", "low"],
+      ["G-NETWORK-UNKNOWN", "low"],
+      ["G-ACCOUNT-CONTROL", "info"],
+      ["G-SIGNER-ADDED", "info"],
+    ];
+    const findings: Finding[] = entries.map(([code, severity], i) =>
+      finding({
+        code,
+        severity,
+        operationIndex: i,
+        facts: { marker: `finding-item-${String(i)}` },
+      }),
+    );
+    const el = view(result({ txHash, operationCount: 10, findings }));
+    const text = stub.textOf(el);
+    const html = stub.serialize(el);
+
+    expect(text).toContain(txHash);
+    expect(html).toContain(`<dd>${txHash}</dd>`);
+    expect(text).toContain("Operations 10");
+    expect(html).toContain("<dd>10</dd>");
+    expect(text).toContain("Findings (10)");
+
+    const list = first(el, "ol");
+    if (list === undefined) throw new Error("no findings list");
+    expect(list.children).toHaveLength(10);
+    for (const [i, [code]] of entries.entries()) {
+      expect(html).toContain(`data-code="${code}"`);
+      expect(text).toContain(`finding-item-${String(i)}`);
+    }
+    expect(text).not.toContain("…");
+    expect(text).not.toContain("...");
+    expect(html).not.toContain("…");
+    expect(html).not.toContain("...");
+  });
+
   it("puts the worst case of each balance effect first", () => {
     const el = view(result({ effects: [balance({ deltaMin: -500n, deltaMax: -500n }), balance({ deltaMin: 1n, deltaMax: null })] }));
     const tbody = first(el, "tbody");
@@ -267,6 +312,29 @@ describe("untrusted strings cannot become markup, control characters or links", 
     // The hostile memo is inert text, never an anchor: nothing is linkified.
     expect(html).toContain("&lt;a href=&quot;https://evil.invalid");
     expect(stub.tags(el)).not.toContain("a");
+  });
+
+  it("renders a hostile <img onerror=...> memo as escaped text", () => {
+    const payload = '<img src=x onerror="alert(1)">';
+    const el = view(result({ findings: [finding({ facts: { memo: payload } })] }));
+    const html = stub.serialize(el);
+    expect(stub.tags(el)).not.toContain("img");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+  });
+
+  it("uses text nodes rather than innerHTML/outerHTML/insertAdjacentHTML in packages/core/src/ui/", () => {
+    const uiDir = new URL("../src/ui/", import.meta.url);
+    const files = readdirSync(uiDir).filter((name) => name.endsWith(".ts"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const src = readFileSync(new URL(file, uiDir), "utf8");
+      // Strip block and line comments so explanatory prose like "(never innerHTML)" does not trigger.
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+      expect(code, `${file} must not use innerHTML`).not.toMatch(/\binnerHTML\b/);
+      expect(code, `${file} must not use outerHTML`).not.toMatch(/\bouterHTML\b/);
+      expect(code, `${file} must not use insertAdjacentHTML`).not.toMatch(/\binsertAdjacentHTML\b/);
+    }
   });
 
   it("links only the renderer's own config URLs", () => {

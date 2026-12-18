@@ -44,6 +44,22 @@ describe("sanitizeUntrusted", () => {
     const out = sanitizeUntrusted("😀".repeat(MAX_DISPLAY_LENGTH + 5));
     expect([...out].slice(0, -1).every((c) => c === "😀")).toBe(true);
   });
+
+  it("strips the full C0 (U+0000-U+001F) and C1 (U+0080-U+009F) control ranges", () => {
+    let c0 = "";
+    for (let cp = 0x00; cp <= 0x1f; cp++) c0 += String.fromCodePoint(cp);
+    expect(sanitizeUntrusted(`A${c0}B`)).toBe("AB");
+
+    let c1 = "";
+    for (let cp = 0x80; cp <= 0x9f; cp++) c1 += String.fromCodePoint(cp);
+    expect(sanitizeUntrusted(`X${c1}Y`)).toBe("XY");
+  });
+
+  it("strips explicit zero-width joiners and bidi override sequences", () => {
+    expect(sanitizeUntrusted("us\u200Ddc\u200Ctoken\u200B")).toBe("usdctoken");
+    expect(sanitizeUntrusted("a\u202Ab\u202Bc\u202Cd\u202De\u202Ef")).toBe("abcdef");
+    expect(sanitizeUntrusted("a\u2066b\u2067c\u2068d\u2069e")).toBe("abcde");
+  });
 });
 
 describe("sanitizeHexBytes", () => {
@@ -61,5 +77,37 @@ describe("escapeHtml", () => {
     expect(escapeHtml(sanitizeUntrusted(`<a href="x">click</a> & 'q'`))).toBe(
       "&lt;a href=&quot;x&quot;&gt;click&lt;/a&gt; &amp; &#39;q&#39;",
     );
+  });
+
+  it("neutralizes script tags and event-handler HTML payloads", () => {
+    const scriptOut = escapeHtml(sanitizeUntrusted("<script>alert(1)</script>"));
+    expect(scriptOut).toBe("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(scriptOut).not.toContain("<script");
+
+    const obfuscated = escapeHtml(sanitizeUntrusted("<scr\u200Dipt>\u009Balert('xss')</script>"));
+    expect(obfuscated).toBe("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;");
+    expect(obfuscated).not.toContain("\u200D");
+    expect(obfuscated).not.toContain("\u009B");
+
+    const imgOut = escapeHtml(sanitizeUntrusted(`<img src=x onerror="alert(1)">`));
+    expect(imgOut).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(imgOut).not.toContain("<img");
+  });
+
+  it("keeps javascript: and https:// URLs as inert plain text and neutralizes anchor markup", () => {
+    for (const url of ["javascript:alert(1)", "https://evil.example/claim"]) {
+      const plain = escapeHtml(sanitizeUntrusted(url));
+      expect(plain).toBe(url);
+      expect(plain).not.toContain("<a");
+      expect(plain).not.toContain("href=");
+    }
+
+    const jsLink = escapeHtml(sanitizeUntrusted(`<a href="javascript:alert(1)">claim</a>`));
+    expect(jsLink).toBe("&lt;a href=&quot;javascript:alert(1)&quot;&gt;claim&lt;/a&gt;");
+    expect(jsLink).not.toContain("<a ");
+
+    const httpsLink = escapeHtml(sanitizeUntrusted(`<a href="https://evil.example">verify</a>`));
+    expect(httpsLink).toBe("&lt;a href=&quot;https://evil.example&quot;&gt;verify&lt;/a&gt;");
+    expect(httpsLink).not.toContain("<a ");
   });
 });
