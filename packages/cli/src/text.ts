@@ -181,7 +181,7 @@ Run "sorosentinel help" for every option.`,
   emptyInput: "No input: the argument or stdin was empty.",
   emptyStdin: "No input received on stdin.",
   secretKey:
-    "Refused: the input contains a Stellar secret key (S...). It was not processed or stored. " +
+    "Refused: the input contains a Stellar secret key (S...). Never paste secret keys; it was not processed or stored. " +
     "SoroSentinel only needs the unsigned transaction. Anyone who has seen that key can control the account: " +
     "if it was shared anywhere, move the funds to a new account.",
   secretKeyInArgs:
