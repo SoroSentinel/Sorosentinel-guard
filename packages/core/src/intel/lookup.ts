@@ -77,6 +77,7 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
       case "flags":
       case "home_domain":
       case "clawback_claimable_balance":
+      case "claim_claimable_balance":
         break;
       default: {
         const never: never = e;

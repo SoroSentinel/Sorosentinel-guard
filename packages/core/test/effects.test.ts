@@ -186,8 +186,28 @@ describe("balance effects", () => {
     });
   });
 
+  it("claim claimable balance: records balance ID with explicit not_checked amount and never misstates amount as 0", () => {
+    const r = effectsOf("benign/decode_only_claim_claimable_balance.json");
+    expect(r).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "claim_claimable_balance",
+          operationIndex: 0,
+          account: S,
+          balanceId: `00000000${"11".repeat(32)}`,
+          amount: "not_checked",
+        },
+      ],
+      uncovered: [],
+    });
+    // Only the fee delta appears in balance effects; never a fabricated 0-amount balance credit.
+    expect(r.effects).toHaveLength(1);
+    expect(r.effects.some((e) => e.deltaMin === 0n && e.deltaMax === 0n)).toBe(false);
+  });
+
   it("operations without derived effects are listed as uncovered", () => {
-    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_bump_sequence.json", "benign/decode_only_claim_claimable_balance.json"]) {
+    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_bump_sequence.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
     }
   });
@@ -417,5 +437,34 @@ describe("hostile operations", () => {
       },
     ]);
     expect(r.uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
+  });
+
+  it("claimClaimableBalance attributes its own muxed operation source and preserves operationIndex", () => {
+    const muxedClaimant = new MuxedAccount(new Account(OTHER, "0"), "12");
+    const balanceId = xdr.ClaimableBalanceId.claimableBalanceIdTypeV0(new xdr.Hash(new Uint8Array(32).fill(0xcd)));
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(
+        new xdr.Operation({
+          sourceAccount: decodeAddressToMuxedAccount(muxedClaimant.accountId()),
+          body: xdr.OperationBody.claimClaimableBalance(new xdr.ClaimClaimableBalanceOp({ balanceId })),
+        }),
+      )
+      .build();
+    const res = decodeForAnalysis(tx.toXDR(), Networks.TESTNET);
+    if (!res.ok) throw new Error(res.reason);
+    expect(deriveEffects(res.input)).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "claim_claimable_balance",
+          operationIndex: 0,
+          account: OTHER,
+          balanceId: `00000000${"cd".repeat(32)}`,
+          amount: "not_checked",
+        },
+      ],
+      uncovered: [],
+    });
   });
 });

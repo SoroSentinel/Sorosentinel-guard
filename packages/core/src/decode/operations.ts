@@ -22,6 +22,7 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "createPassiveSellOffer":
     case "manageBuyOffer":
     case "createClaimableBalance":
+    case "claimClaimableBalance":
     case "clawback":
     case "clawbackClaimableBalance":
       return "effects";
@@ -29,7 +30,6 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "claimClaimableBalance":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
     case "revokeSponsorship":

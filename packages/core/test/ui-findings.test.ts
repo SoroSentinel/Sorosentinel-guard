@@ -540,6 +540,7 @@ describe("every result variant renders", () => {
     { kind: "inflation_destination", operationIndex: 5, account: ACCOUNT, destination: OTHER },
     { kind: "merge", operationIndex: 6, account: ACCOUNT, destination: OTHER },
     { kind: "clawback_claimable_balance", operationIndex: 7, account: ACCOUNT, balanceId: `00000000${"11".repeat(32)}`, amount: "not_checked" },
+    { kind: "claim_claimable_balance", operationIndex: 8, account: ACCOUNT, balanceId: `00000000${"22".repeat(32)}`, amount: "not_checked" },
   ];
 
   it("handles all account effect kinds", () => {
@@ -553,7 +554,10 @@ describe("every result variant renders", () => {
       "inflation_destination",
       "merge",
       "clawback_claimable_balance",
+      "claim_claimable_balance",
       `00000000${"11".repeat(32)}`,
+      `00000000${"22".repeat(32)}`,
+      "not_checked",
     ]) {
       expect(text, expected).toContain(expected);
     }

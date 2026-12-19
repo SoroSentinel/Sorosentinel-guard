@@ -22,7 +22,8 @@ const MAX_WEIGHT = 255;
  * Derives effects per affected account: balance changes (the fee, payment,
  * createAccount, both path payments, the three offer operations,
  * createClaimableBalance, clawback) and account changes (changeTrust,
- * setOptions, accountMerge, clawbackClaimableBalance). With `contract`, the effects of the
+ * setOptions, accountMerge, clawbackClaimableBalance,
+ * claimClaimableBalance). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
  * `uncovered`, so callers can never mistake missing effects for none.
@@ -152,11 +153,21 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
           amount: "not_checked",
         },
       ]);
+    case "claimClaimableBalance":
+      // The claimed asset and amount exist only on-chain; never emit a 0 balance delta.
+      return changes([
+        {
+          kind: "claim_claimable_balance",
+          operationIndex: index,
+          account: source,
+          balanceId: claimableBalanceIdHex(body.claimClaimableBalanceOp.balanceId),
+          amount: "not_checked",
+        },
+      ]);
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "claimClaimableBalance":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
     case "revokeSponsorship":
