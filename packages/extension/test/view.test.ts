@@ -1,8 +1,11 @@
+import { readdirSync, readFileSync } from "node:fs";
+
 import { Keypair } from "@stellar/stellar-sdk/base";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { STATUS_LABEL, STATUS_NOTE } from "@sorosentinel/cli";
 
+import { renderResult } from "../src/browser/render.ts";
 import { preparePending, readPending } from "../src/pending.ts";
 import { inspect } from "../src/inspect.ts";
 import { T } from "../src/strings.ts";
@@ -68,6 +71,77 @@ describe("buildView", () => {
     expect(v.authEntry?.signer).toMatch(/^[GC]/);
     expect(v.effects).toEqual([]);
     expect(v.txHash).toBeNull();
+  });
+});
+
+// Only the DOM operations used by renderResult. Keep text separate from child
+// elements so a markup-like description must be written as literal text.
+class TestElement {
+  textContent = "";
+  children: TestElement[] = [];
+
+  constructor(readonly tag: string) {}
+
+  append(...nodes: TestElement[]) {
+    this.children.push(...nodes);
+  }
+
+  replaceChildren() {
+    this.children = [];
+  }
+
+  child(tag: string) {
+    const child = this.children.find((el) => el.tag === tag);
+    if (!child) throw new Error(`Missing <${tag}> in <${this.tag}>`);
+    return child;
+  }
+}
+
+describe("popup rendering", () => {
+  it("keeps innerHTML out of all browser sources", () => {
+    const dir = new URL("../src/browser/", import.meta.url);
+    const files = readdirSync(dir, { recursive: true }).filter((file) => /\.[cm]?[jt]sx?$/.test(file));
+    expect(files).toContain("render.ts");
+    for (const file of files) {
+      expect(readFileSync(new URL(file, dir), "utf8"), file).not.toContain("innerHTML");
+    }
+  });
+
+  it("renders the hash, operation count and every finding in order as text", async () => {
+    const v = await view(envelope("hostile", "padding_buried_set_options"));
+    const [first] = v.findings;
+    if (!first) throw new Error("Expected a finding in the padded transaction");
+    const findings = Array.from({ length: 125 }, (_, i) => ({
+      ...first,
+      code: `G-TEST-${i}`,
+      description: `<b>Finding ${i}</b>`,
+    }));
+
+    const target = new TestElement("section");
+    vi.stubGlobal("document", { createElement: (tag: string) => new TestElement(tag) });
+    try {
+      renderResult(target as unknown as HTMLElement, { ...v, findings });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const fields = target.child("dl").children.map((pair) => [pair.child("dt").textContent, pair.child("dd").textContent]);
+    expect(fields).toContainEqual([T.result.txHash, v.txHash]);
+    expect(fields).toContainEqual([T.result.operations, "50"]);
+
+    const heading = target.children.findIndex((el) => el.tag === "h2" && el.textContent === T.result.findings(findings.length));
+    expect(heading).toBeGreaterThanOrEqual(0);
+    const list = target.children[heading + 1];
+    if (list?.tag !== "ul") throw new Error("Missing findings list");
+    expect(list.children).toHaveLength(findings.length);
+    for (const [i, finding] of findings.entries()) {
+      const item = list.children[i]!;
+      expect(item.tag).toBe("li");
+      expect(item.child("code").textContent.trim()).toBe(finding.code);
+      const description = item.child("p");
+      expect(description.textContent).toBe(finding.description);
+      expect(description.children).toHaveLength(0);
+    }
   });
 });
 
