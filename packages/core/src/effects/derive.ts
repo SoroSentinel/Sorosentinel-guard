@@ -21,7 +21,7 @@ const MAX_WEIGHT = 255;
 /**
  * Derives effects per affected account: balance changes (the fee, payment,
  * createAccount, both path payments, the three offer operations,
- * createClaimableBalance) and account changes (changeTrust,
+ * createClaimableBalance, clawback) and account changes (changeTrust,
  * setOptions, accountMerge). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
@@ -140,6 +140,8 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       const amount = positive(op.amount);
       return balances([{ account: source, asset: assetKey(op.asset), min: -amount, max: -amount }]);
     }
+    case "clawback":
+      return clawback(body.clawbackOp);
     case "allowTrust":
     case "inflation":
     case "manageData":
@@ -148,7 +150,6 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
     case "revokeSponsorship":
-    case "clawback":
     case "clawbackClaimableBalance":
     case "setTrustLineFlags":
     case "liquidityPoolDeposit":
@@ -219,6 +220,41 @@ function offerAssets(selling: xdr.Asset, buying: xdr.Asset, price: xdr.Price): {
   const buy = assetKey(buying);
   if (sell === buy) throw new InvalidOperation("offer buys and sells the same asset");
   return { sell, buy };
+}
+
+/**
+ * Clawback burns `amount` of a credit asset from `from`, reducing the issuer's
+ * liability by the same amount. Native XLM and self-clawback from the issuer
+ * are rejected by the network.
+ */
+function clawback(op: xdr.ClawbackOp): OperationEffects {
+  const { asset, issuer } = creditAsset(op.asset);
+  const amount = positive(op.amount);
+  const from = accountRef(op.from).account;
+  if (from === issuer) throw new InvalidOperation("clawback from the asset issuer");
+  return balances([
+    { account: from, asset, min: -amount, max: -amount },
+    { account: issuer, asset, min: amount, max: amount },
+  ]);
+}
+
+function creditAsset(asset: xdr.Asset): { asset: string; issuer: string } {
+  switch (asset.type) {
+    case "assetTypeNative":
+      throw new InvalidOperation("clawback of the native asset");
+    case "assetTypeCreditAlphanum4":
+      return {
+        asset: creditKey(asset.alphaNum4.assetCode.toBytes(), asset.alphaNum4.issuer),
+        issuer: accountId(asset.alphaNum4.issuer),
+      };
+    case "assetTypeCreditAlphanum12":
+      return {
+        asset: creditKey(asset.alphaNum12.assetCode.toBytes(), asset.alphaNum12.issuer),
+        issuer: accountId(asset.alphaNum12.issuer),
+      };
+    default:
+      return assertNever(asset);
+  }
 }
 
 function changeTrust(op: xdr.ChangeTrustOp, source: string, index: number): OperationEffects | null {

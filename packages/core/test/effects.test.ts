@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   Account,
   Keypair,
+  MuxedAccount,
   Networks,
   TransactionBuilder,
   decodeAddressToMuxedAccount,
@@ -157,8 +158,20 @@ describe("balance effects", () => {
     });
   });
 
+  it("clawback: target loses the clawed-back asset and the issuer reclaims it", () => {
+    expect(effectsOf("benign/decode_only_clawback.json")).toEqual({
+      effects: [
+        eff(OTHER, USDC, -10_000_000n, -10_000_000n),
+        eff(S, "native", -100n, 0n),
+        eff(ISSUER, USDC, 10_000_000n, 10_000_000n),
+      ],
+      accountEffects: [],
+      uncovered: [],
+    });
+  });
+
   it("operations without derived effects are listed as uncovered", () => {
-    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_clawback.json", "benign/decode_only_claim_claimable_balance.json"]) {
+    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_bump_sequence.json", "benign/decode_only_claim_claimable_balance.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
     }
   });
@@ -326,5 +339,38 @@ describe("hostile operations", () => {
 
   it("accepts a short zero-padded code", () => {
     expect(rawPayment(credit4("USD"), 7n).effects.map((e) => e.asset)).toContain(`USD:${ISSUER}`);
+  });
+
+  const credit12 = (code: string) =>
+    xdr.Asset.assetTypeCreditAlphanum12(new xdr.AlphaNum12({ assetCode: new xdr.AssetCode12(code), issuer: key(3).xdrAccountId() }));
+  const clawbackOp = (asset: xdr.Asset, from: string, amount: bigint) =>
+    xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset, from: decodeAddressToMuxedAccount(from), amount }));
+
+  it("clawback supports 12-char assets and normalizes muxed target accounts", () => {
+    const muxed = new MuxedAccount(new Account(OTHER, "0"), "99").accountId();
+    const res = rawOp(clawbackOp(credit12("LONGASSET12"), muxed, 25_000_000n));
+    if (!res.ok) throw new Error(res.reason);
+    expect(deriveEffects(res.input)).toEqual({
+      effects: [
+        eff(OTHER, `LONGASSET12:${ISSUER}`, -25_000_000n, -25_000_000n),
+        eff(S, "native", -100n, 0n),
+        eff(ISSUER, `LONGASSET12:${ISSUER}`, 25_000_000n, 25_000_000n),
+      ],
+      accountEffects: [],
+      uncovered: [],
+    });
+  });
+
+  it.each([
+    ["clawback of native asset", () => rawOp(clawbackOp(native(), OTHER, 10n))],
+    ["clawback with amount 0", () => rawOp(clawbackOp(usdc(), OTHER, 0n))],
+    ["clawback with negative amount", () => rawOp(clawbackOp(usdc(), OTHER, -5n))],
+    ["clawback from the asset issuer itself", () => rawOp(clawbackOp(usdc(), ISSUER, 10n))],
+  ])("%s is invalid, never a clean effect", (_n, build) => {
+    const res = build();
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
   });
 });
