@@ -4,7 +4,7 @@
 
 One page where anyone can check a Stellar transaction without installing
 anything. Paste a base64 envelope, a `web+stellar:tx` link or JSON with an
-`xdr` field, or pick an example. The eleven examples are the repository's own
+`xdr` field, or pick an example. The twelve examples are the repository's own
 test fixtures:
 
 | Group | Examples |

@@ -75,6 +75,10 @@ export const EXAMPLE_TEXT = {
   },
   hashx: { label: "Hash(x) signer", detail: "Adds a signer that is a hash preimage rather than a key." },
   noExpiry: { label: "No expiry", detail: "No upper time bound: valid until its sequence number is used." },
+  feeBump: {
+    label: "Fee paid by another account",
+    detail: "A fee bump: an outer account pays the fee for a transaction that another account built. Effects are listed per account, so the fee payer appears next to the sender and the receiver.",
+  },
   lookalike: {
     label: "Lookalike address",
     detail: "Your address book holds a saved address; the payment goes to a different one with the same first and last characters.",
