@@ -230,6 +230,32 @@ describe("JSON-RPC framing", () => {
   });
 });
 
+describe("MCP secret seed refusal", () => {
+  it("rejects seeds without echoing them anywhere in the reply for every advertised tool", async () => {
+    const server = createServer(cfg);
+    const listing = await call(server, request(1, "tools/list"));
+    const { tools } = listing?.result as { tools: Array<{ name: string }> };
+    expect(tools.length).toBeGreaterThan(0);
+
+    const secret = seed();
+    // Percent-encode the prefix explicitly since encodeURIComponent leaves base32 unchanged.
+    const encoded = "%53" + secret.slice(1);
+    for (const { name } of tools) {
+      for (const args of [{ xdr: secret }, { extra: [{ value: encoded }] }]) {
+        const line = await server.handleLine(JSON.stringify(request(2, "tools/call", { name, arguments: args })));
+        expect(line, name).not.toBeNull();
+        expect(line?.includes(secret), name).toBe(false);
+        expect(line?.includes(encoded), name).toBe(false);
+        expect(errorDoc(parse(line)), name).toMatchObject({
+          schema: "sorosentinel.cli.error/1",
+          exitCode: 2,
+          error: { code: "secret_key" },
+        });
+      }
+    }
+  });
+});
+
 describe("check_transaction", () => {
   it("returns the CLI document for a payment, offline and partial", async () => {
     const doc = checkDoc(await checkTransaction({ xdr: payment.xdr }));
