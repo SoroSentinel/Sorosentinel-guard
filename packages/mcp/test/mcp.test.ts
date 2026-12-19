@@ -201,22 +201,20 @@ describe("MCP lifecycle (legacy initialize handshake)", () => {
 });
 
 describe("JSON-RPC framing", () => {
-  it("rejects a parse error", async () => {
-    const reply = parse(await createServer(cfg).handleLine("{nope"));
-    expect(reply?.error?.code).toBe(-32700);
-    expect(reply?.id).toBeNull();
+  it.each([
+    { line: "{nope", id: null, code: -32700, message: "Parse error" },
+    { line: JSON.stringify(request(3, "resources/list")), id: 3, code: -32601, message: "Method not found" },
+    { line: JSON.stringify(request(4, "tools/call", { name: 42 })), id: 4, code: -32602, message: "Invalid params" },
+  ])("returns $code and handles the next request on the same server", async ({ line, id, code, message }) => {
+    const server = createServer(cfg);
+    expect(parse(await server.handleLine(line))).toEqual({ jsonrpc: "2.0", id, error: { code, message } });
+    expect(await call(server, request(5, "ping"))).toEqual({ jsonrpc: "2.0", id: 5, result: {} });
   });
 
   it("rejects a non-2.0 message and keeps a valid id", async () => {
     expect(parse(await createServer(cfg).handleLine(JSON.stringify({ id: 7, method: "ping" })))?.error?.code).toBe(-32600);
     expect(parse(await createServer(cfg).handleLine(JSON.stringify({ jsonrpc: "2.0", id: {}, method: "ping" })))?.error?.code).toBe(-32600);
     expect(parse(await createServer(cfg).handleLine(JSON.stringify([1, 2])))?.error?.code).toBe(-32600);
-  });
-
-  it("returns method not found", async () => {
-    const reply = await call(createServer(cfg), request(3, "resources/list"));
-    expect(reply?.error).toEqual({ code: -32601, message: "Method not found" });
-    expect(reply?.id).toBe(3);
   });
 
   it("rejects tools/call without a name", async () => {
