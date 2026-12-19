@@ -40,6 +40,16 @@ export interface UncoveredOperation {
 /** Signer key kinds. hash_x and pre_auth_tx have no visible owner key. */
 export type SignerType = "ed25519" | "pre_auth_tx" | "hash_x" | "ed25519_signed_payload";
 
+/** Target of a `revokeSponsorship` operation (CAP-0033). */
+export type RevokeSponsorshipTarget =
+  | { type: "account"; account: string }
+  | { type: "trustline"; account: string; asset: string }
+  | { type: "trustline_pool_share"; account: string; liquidityPoolId: string }
+  | { type: "offer"; seller: string; offerId: bigint }
+  | { type: "data"; account: string; dataNameHex: string }
+  | { type: "claimable_balance"; balanceId: string }
+  | { type: "signer"; account: string; signer: string; signerType: SignerType };
+
 /** Changes to an account other than balances. `operationIndex` points at the operation that causes it. */
 export type AccountEffect =
   /** Trustline created or limit changed (`limit` > 0), or removed (`limit` = 0). */
@@ -65,7 +75,20 @@ export type AccountEffect =
   /** Claimable balance clawed back by `account` (asset and amount are on-chain only, unknown without RPC lookup). */
   | { kind: "clawback_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" }
   /** Claimable balance claimed by `account` (asset and amount are on-chain only, unknown without RPC lookup; never misstated as 0). */
-  | { kind: "claim_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" };
+  | { kind: "claim_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" }
+  /**
+   * Sponsorship revoked by `account` (the operation source): reserve obligation
+   * shifts back onto the sponsored account (or to a new sponsor if sandwiched),
+   * or signer sponsorship is removed. `baseReserves` is the entry's base-reserve
+   * multiplier, or null when it depends on on-chain state (claimable balance).
+   */
+  | {
+      kind: "revoke_sponsorship";
+      operationIndex: number;
+      account: string;
+      target: RevokeSponsorshipTarget;
+      baseReserves: number | null;
+    };
 
 export interface EffectsResult {
   /** Aggregated per (account, asset), worst case first. */

@@ -130,7 +130,7 @@ describe("operation support", () => {
       [
         "accountMerge", "changeTrust", "claimClaimableBalance", "clawback", "clawbackClaimableBalance", "createAccount",
         "createClaimableBalance", "createPassiveSellOffer", "invokeHostFunction", "manageBuyOffer", "manageSellOffer",
-        "pathPaymentStrictReceive", "pathPaymentStrictSend", "payment", "setOptions",
+        "pathPaymentStrictReceive", "pathPaymentStrictSend", "payment", "revokeSponsorship", "setOptions",
       ],
     );
   });

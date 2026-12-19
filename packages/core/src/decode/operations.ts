@@ -23,6 +23,7 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "manageBuyOffer":
     case "createClaimableBalance":
     case "claimClaimableBalance":
+    case "revokeSponsorship":
     case "clawback":
     case "clawbackClaimableBalance":
       return "effects";
@@ -32,7 +33,6 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "bumpSequence":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
-    case "revokeSponsorship":
     case "setTrustLineFlags":
     case "liquidityPoolDeposit":
     case "liquidityPoolWithdraw":

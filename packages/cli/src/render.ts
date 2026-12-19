@@ -361,6 +361,34 @@ function accountFields(c: AccountEffect): [string, string][] {
         ["balance_id", c.balanceId],
         ["amount", c.amount],
       ];
+    case "revoke_sponsorship": {
+      const out: [string, string][] = [["target_type", c.target.type]];
+      switch (c.target.type) {
+        case "account":
+          out.push(["sponsored_account", c.target.account]);
+          break;
+        case "trustline":
+          out.push(["sponsored_account", c.target.account], ["asset", assetLabel(c.target.asset)]);
+          break;
+        case "trustline_pool_share":
+          out.push(["sponsored_account", c.target.account], ["liquidity_pool_id", c.target.liquidityPoolId]);
+          break;
+        case "offer":
+          out.push(["seller", c.target.seller], ["offer_id", c.target.offerId.toString()]);
+          break;
+        case "data":
+          out.push(["sponsored_account", c.target.account], ["data_name", sanitizeHexBytes(c.target.dataNameHex)]);
+          break;
+        case "claimable_balance":
+          out.push(["balance_id", c.target.balanceId]);
+          break;
+        case "signer":
+          out.push(["sponsored_account", c.target.account], ["signer", c.target.signer], ["signer_type", c.target.signerType]);
+          break;
+      }
+      out.push(["base_reserves", c.baseReserves === null ? "not_checked" : String(c.baseReserves)]);
+      return out;
+    }
   }
 }
 

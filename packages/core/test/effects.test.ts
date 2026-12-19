@@ -5,6 +5,7 @@ import {
   Keypair,
   MuxedAccount,
   Networks,
+  StrKey,
   TransactionBuilder,
   decodeAddressToMuxedAccount,
   xdr,
@@ -204,6 +205,22 @@ describe("balance effects", () => {
     // Only the fee delta appears in balance effects; never a fabricated 0-amount balance credit.
     expect(r.effects).toHaveLength(1);
     expect(r.effects.some((e) => e.deltaMin === 0n && e.deltaMax === 0n)).toBe(false);
+  });
+
+  it("revoke sponsorship: derives account sponsorship reserve-change effect", () => {
+    expect(effectsOf("benign/decode_only_revoke_sponsorship.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "account", account: OTHER },
+          baseReserves: 2,
+        },
+      ],
+      uncovered: [],
+    });
   });
 
   it("operations without derived effects are listed as uncovered", () => {
@@ -466,5 +483,243 @@ describe("hostile operations", () => {
       ],
       uncovered: [],
     });
+  });
+
+  const revokeLedger = (ledgerKey: xdr.LedgerKey) =>
+    xdr.OperationBody.revokeSponsorship(xdr.RevokeSponsorshipOp.revokeSponsorshipLedgerEntry(ledgerKey));
+  const revokeSigner = (accountId: xdr.PublicKey, signerKey: xdr.SignerKey) =>
+    xdr.OperationBody.revokeSponsorship(
+      xdr.RevokeSponsorshipOp.revokeSponsorshipSigner(new xdr.RevokeSponsorshipOpSigner({ accountId, signerKey })),
+    );
+
+  it("revokeSponsorship derives effects for all valid ledger-entry and signer variants", () => {
+    const poolBytes = new Uint8Array(32).fill(0x22);
+    const balId = xdr.ClaimableBalanceId.claimableBalanceIdTypeV0(new xdr.Hash(new Uint8Array(32).fill(0x55)));
+    const hashX = new Uint8Array(32).fill(0x99);
+    const cases: [string, xdr.OperationBody, EffectsResult["accountEffects"][number]][] = [
+      [
+        "account",
+        revokeLedger(xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key(2).xdrAccountId() }))),
+        { kind: "revoke_sponsorship", operationIndex: 0, account: S, target: { type: "account", account: OTHER }, baseReserves: 2 },
+      ],
+      [
+        "trustline (AlphaNum4)",
+        revokeLedger(
+          xdr.LedgerKey.trustline(
+            new xdr.LedgerKeyTrustLine({
+              accountId: key(2).xdrAccountId(),
+              asset: xdr.TrustLineAsset.assetTypeCreditAlphanum4(
+                new xdr.AlphaNum4({ assetCode: new xdr.AssetCode4("USDC"), issuer: key(3).xdrAccountId() }),
+              ),
+            }),
+          ),
+        ),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "trustline", account: OTHER, asset: USDC },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "trustline (AlphaNum12)",
+        revokeLedger(
+          xdr.LedgerKey.trustline(
+            new xdr.LedgerKeyTrustLine({
+              accountId: key(2).xdrAccountId(),
+              asset: xdr.TrustLineAsset.assetTypeCreditAlphanum12(
+                new xdr.AlphaNum12({ assetCode: new xdr.AssetCode12("LONGASSET12"), issuer: key(3).xdrAccountId() }),
+              ),
+            }),
+          ),
+        ),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "trustline", account: OTHER, asset: `LONGASSET12:${ISSUER}` },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "trustline (pool share)",
+        revokeLedger(
+          xdr.LedgerKey.trustline(
+            new xdr.LedgerKeyTrustLine({
+              accountId: key(2).xdrAccountId(),
+              asset: xdr.TrustLineAsset.assetTypePoolShare(new xdr.PoolId(poolBytes)),
+            }),
+          ),
+        ),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "trustline_pool_share", account: OTHER, liquidityPoolId: "22".repeat(32) },
+          baseReserves: 2,
+        },
+      ],
+      [
+        "offer",
+        revokeLedger(xdr.LedgerKey.offer(new xdr.LedgerKeyOffer({ sellerId: key(2).xdrAccountId(), offerId: 42n }))),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "offer", seller: OTHER, offerId: 42n },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "data",
+        revokeLedger(xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId: key(2).xdrAccountId(), dataName: "k" }))),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "data", account: OTHER, dataNameHex: "6b" },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "claimableBalance",
+        revokeLedger(xdr.LedgerKey.claimableBalance(new xdr.LedgerKeyClaimableBalance({ balanceId: balId }))),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "claimable_balance", balanceId: `00000000${"55".repeat(32)}` },
+          baseReserves: null,
+        },
+      ],
+      [
+        "signer (ed25519)",
+        revokeSigner(key(2).xdrAccountId(), xdr.SignerKey.signerKeyTypeEd25519(key(3).rawPublicKey())),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "signer", account: OTHER, signer: ISSUER, signerType: "ed25519" },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "signer (hash_x)",
+        revokeSigner(key(2).xdrAccountId(), xdr.SignerKey.signerKeyTypeHashX(hashX)),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: {
+            type: "signer",
+            account: OTHER,
+            signer: StrKey.encodeSha256Hash(hashX),
+            signerType: "hash_x",
+          },
+          baseReserves: 1,
+        },
+      ],
+    ];
+
+    for (const [label, body, expected] of cases) {
+      const res = rawOp(body);
+      if (!res.ok) throw new Error(`${label}: ${res.reason}`);
+      const r = deriveEffects(res.input);
+      expect(r.uncovered, label).toEqual([]);
+      expect(r.effects, label).toEqual([eff(S, "native", -100n, 0n)]);
+      expect(r.accountEffects, label).toEqual([expected]);
+    }
+  });
+
+  function rawEnvelopeOp(body: xdr.OperationBody) {
+    const env = xdr.TransactionEnvelope.envelopeTypeTx(
+      new xdr.TransactionV1Envelope({
+        tx: new xdr.Transaction({
+          sourceAccount: decodeAddressToMuxedAccount(S),
+          fee: 100,
+          seqNum: 1n,
+          cond: xdr.Preconditions.precondTime(new xdr.TimeBounds({ minTime: 0n, maxTime: 1n })),
+          memo: xdr.Memo.memoNone(),
+          operations: [new xdr.Operation({ sourceAccount: null, body })],
+          ext: xdr.TransactionExt.v0(),
+        }),
+        signatures: [],
+      }),
+    );
+    return decodeForAnalysis(env.toXdr("base64"), Networks.TESTNET);
+  }
+
+  it.each([
+    [
+      "revokeSponsorship trustline to native asset",
+      () =>
+        rawOp(
+          revokeLedger(
+            xdr.LedgerKey.trustline(
+              new xdr.LedgerKeyTrustLine({
+                accountId: key(2).xdrAccountId(),
+                asset: xdr.TrustLineAsset.assetTypeNative(),
+              }),
+            ),
+          ),
+        ),
+    ],
+    [
+      "revokeSponsorship offer with offerId 0",
+      () => rawOp(revokeLedger(xdr.LedgerKey.offer(new xdr.LedgerKeyOffer({ sellerId: key(2).xdrAccountId(), offerId: 0n })))),
+    ],
+    [
+      "revokeSponsorship offer with negative offerId",
+      () => rawOp(revokeLedger(xdr.LedgerKey.offer(new xdr.LedgerKeyOffer({ sellerId: key(2).xdrAccountId(), offerId: -1n })))),
+    ],
+    [
+      "revokeSponsorship data with empty name",
+      () => rawOp(revokeLedger(xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId: key(2).xdrAccountId(), dataName: "" })))),
+    ],
+    [
+      "revokeSponsorship of non-sponsorable liquidityPool ledger key",
+      () =>
+        rawOp(
+          revokeLedger(
+            xdr.LedgerKey.liquidityPool(new xdr.LedgerKeyLiquidityPool({ liquidityPoolId: new xdr.PoolId(new Uint8Array(32).fill(1)) })),
+          ),
+        ),
+    ],
+  ])("%s is invalid, never a clean effect", (_n, build) => {
+    const res = build();
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.accountEffects).toEqual([]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+  });
+
+  it.each([
+    [
+      "contractCode",
+      revokeLedger(xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: new xdr.Hash(new Uint8Array(32).fill(2)) }))),
+    ],
+    [
+      "ttl",
+      revokeLedger(xdr.LedgerKey.ttl(new xdr.LedgerKeyTtl({ keyHash: new xdr.Hash(new Uint8Array(32).fill(3)) }))),
+    ],
+    [
+      "configSetting",
+      revokeLedger(xdr.LedgerKey.configSetting(new xdr.LedgerKeyConfigSetting({ configSettingId: xdr.ConfigSettingId.configSettingContractMaxSizeBytes }))),
+    ],
+  ])("revokeSponsorship of Soroban %s ledger key never yields a clean effect", (_label, body) => {
+    const res = rawEnvelopeOp(body);
+    if (res.ok) {
+      expect(deriveEffects(res.input).uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    } else {
+      expect(res.reason).toBe("decode_failed");
+    }
+    // Also verify deriveEffects itself rejects the variant if passed directly.
+    const valid = rawOp(revokeLedger(xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key(2).xdrAccountId() }))));
+    if (!valid.ok) throw new Error(valid.reason);
+    const r = deriveEffects({ tx: valid.input.tx, operations: [new xdr.Operation({ sourceAccount: null, body })] });
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.accountEffects).toEqual([]);
   });
 });

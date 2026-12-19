@@ -23,7 +23,7 @@ const MAX_WEIGHT = 255;
  * createAccount, both path payments, the three offer operations,
  * createClaimableBalance, clawback) and account changes (changeTrust,
  * setOptions, accountMerge, clawbackClaimableBalance,
- * claimClaimableBalance). With `contract`, the effects of the
+ * claimClaimableBalance, revokeSponsorship). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
  * `uncovered`, so callers can never mistake missing effects for none.
@@ -164,13 +164,14 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
           amount: "not_checked",
         },
       ]);
+    case "revokeSponsorship":
+      return changes([revokeSponsorship(body.revokeSponsorshipOp, source, index)]);
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
-    case "revokeSponsorship":
     case "setTrustLineFlags":
     case "liquidityPoolDeposit":
     case "liquidityPoolWithdraw":
@@ -285,6 +286,139 @@ function claimableBalanceIdHex(id: xdr.ClaimableBalanceId): string {
     }
     default:
       return assertNever(id.type);
+  }
+}
+
+/**
+ * RevokeSponsorship shifts the reserve obligation of a ledger entry or signer
+ * off the current sponsor (`source`). Only the five classic ledger entry types
+ * (account, trustline, offer, data, claimableBalance) and signers can be
+ * sponsored on Stellar; all other ledger key variants are rejected.
+ */
+function revokeSponsorship(op: xdr.RevokeSponsorshipOp, source: string, index: number): AccountEffect {
+  switch (op.type) {
+    case "revokeSponsorshipSigner":
+      return {
+        kind: "revoke_sponsorship",
+        operationIndex: index,
+        account: source,
+        target: {
+          type: "signer",
+          account: accountId(op.signer.accountId),
+          signer: SignerKey.encodeSignerKey(op.signer.signerKey),
+          signerType: signerType(op.signer.signerKey),
+        },
+        baseReserves: 1,
+      };
+    case "revokeSponsorshipLedgerEntry": {
+      const key = op.ledgerKey;
+      switch (key.type) {
+        case "account":
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: { type: "account", account: accountId(key.account.accountId) },
+            baseReserves: 2,
+          };
+        case "trustline": {
+          const account = accountId(key.trustLine.accountId);
+          const asset = key.trustLine.asset;
+          switch (asset.type) {
+            case "assetTypeNative":
+              throw new InvalidOperation("trustline to the native asset");
+            case "assetTypeCreditAlphanum4":
+              return {
+                kind: "revoke_sponsorship",
+                operationIndex: index,
+                account: source,
+                target: {
+                  type: "trustline",
+                  account,
+                  asset: creditKey(asset.alphaNum4.assetCode.toBytes(), asset.alphaNum4.issuer),
+                },
+                baseReserves: 1,
+              };
+            case "assetTypeCreditAlphanum12":
+              return {
+                kind: "revoke_sponsorship",
+                operationIndex: index,
+                account: source,
+                target: {
+                  type: "trustline",
+                  account,
+                  asset: creditKey(asset.alphaNum12.assetCode.toBytes(), asset.alphaNum12.issuer),
+                },
+                baseReserves: 1,
+              };
+            case "assetTypePoolShare":
+              return {
+                kind: "revoke_sponsorship",
+                operationIndex: index,
+                account: source,
+                target: {
+                  type: "trustline_pool_share",
+                  account,
+                  liquidityPoolId: hex(asset.liquidityPoolId.toBytes()),
+                },
+                baseReserves: 2,
+              };
+            default:
+              return assertNever(asset);
+          }
+        }
+        case "offer":
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: {
+              type: "offer",
+              seller: accountId(key.offer.sellerId),
+              offerId: positive(key.offer.offerId),
+            },
+            baseReserves: 1,
+          };
+        case "data": {
+          const bytes = key.data.dataName.bytes;
+          if (bytes.length === 0 || bytes.length > 64) {
+            throw new InvalidOperation("invalid data entry name");
+          }
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: {
+              type: "data",
+              account: accountId(key.data.accountId),
+              dataNameHex: hex(bytes),
+            },
+            baseReserves: 1,
+          };
+        }
+        case "claimableBalance":
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: {
+              type: "claimable_balance",
+              balanceId: claimableBalanceIdHex(key.claimableBalance.balanceId),
+            },
+            baseReserves: null,
+          };
+        case "liquidityPool":
+        case "contractData":
+        case "contractCode":
+        case "configSetting":
+        case "ttl":
+          throw new InvalidOperation("ledger entry type cannot be sponsored");
+        default:
+          return assertNever(key);
+      }
+    }
+    default:
+      return assertNever(op);
   }
 }
 
