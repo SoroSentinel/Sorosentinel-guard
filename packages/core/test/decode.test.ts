@@ -128,8 +128,9 @@ describe("operation support", () => {
   it("derives effects for exactly the covered operations", () => {
     expect(types.filter((t) => operationSupport(t) === "effects").sort()).toEqual(
       [
-        "accountMerge", "changeTrust", "createAccount", "createClaimableBalance", "createPassiveSellOffer", "invokeHostFunction",
-        "manageBuyOffer", "manageSellOffer", "pathPaymentStrictReceive", "pathPaymentStrictSend", "payment", "setOptions",
+        "accountMerge", "changeTrust", "claimClaimableBalance", "clawback", "clawbackClaimableBalance", "createAccount",
+        "createClaimableBalance", "createPassiveSellOffer", "invokeHostFunction", "manageBuyOffer", "manageSellOffer",
+        "pathPaymentStrictReceive", "pathPaymentStrictSend", "payment", "revokeSponsorship", "setOptions",
       ],
     );
   });
