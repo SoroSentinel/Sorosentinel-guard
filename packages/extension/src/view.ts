@@ -298,6 +298,11 @@ function accountFields(c: AccountEffect): [string, string][] {
       return [["destination", c.destination]];
     case "merge":
       return [["destination", c.destination]];
+    case "clawback_claimable_balance":
+      return [
+        ["balance_id", c.balanceId],
+        ["amount", c.amount],
+      ];
   }
 }
 

@@ -22,7 +22,7 @@ const MAX_WEIGHT = 255;
  * Derives effects per affected account: balance changes (the fee, payment,
  * createAccount, both path payments, the three offer operations,
  * createClaimableBalance, clawback) and account changes (changeTrust,
- * setOptions, accountMerge). With `contract`, the effects of the
+ * setOptions, accountMerge, clawbackClaimableBalance). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
  * `uncovered`, so callers can never mistake missing effects for none.
@@ -142,6 +142,16 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     }
     case "clawback":
       return clawback(body.clawbackOp);
+    case "clawbackClaimableBalance":
+      return changes([
+        {
+          kind: "clawback_claimable_balance",
+          operationIndex: index,
+          account: source,
+          balanceId: claimableBalanceIdHex(body.clawbackClaimableBalanceOp.balanceId),
+          amount: "not_checked",
+        },
+      ]);
     case "allowTrust":
     case "inflation":
     case "manageData":
@@ -150,7 +160,6 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
     case "revokeSponsorship":
-    case "clawbackClaimableBalance":
     case "setTrustLineFlags":
     case "liquidityPoolDeposit":
     case "liquidityPoolWithdraw":
@@ -254,6 +263,17 @@ function creditAsset(asset: xdr.Asset): { asset: string; issuer: string } {
       };
     default:
       return assertNever(asset);
+  }
+}
+
+function claimableBalanceIdHex(id: xdr.ClaimableBalanceId): string {
+  switch (id.type) {
+    case "claimableBalanceIdTypeV0": {
+      if (id.v0.toBytes().length !== 32) throw new InvalidOperation("invalid claimable balance id");
+      return hex(id.toXdr());
+    }
+    default:
+      return assertNever(id.type);
   }
 }
 

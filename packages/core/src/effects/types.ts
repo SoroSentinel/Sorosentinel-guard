@@ -61,7 +61,9 @@ export type AccountEffect =
   | { kind: "home_domain"; operationIndex: number; account: string; bytesHex: string }
   | { kind: "inflation_destination"; operationIndex: number; account: string; destination: string }
   /** The account is removed and its entire native balance moves to `destination` (amount unknown without ledger data). */
-  | { kind: "merge"; operationIndex: number; account: string; destination: string };
+  | { kind: "merge"; operationIndex: number; account: string; destination: string }
+  /** Claimable balance clawed back by `account` (asset and amount are on-chain only, unknown without RPC lookup). */
+  | { kind: "clawback_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" };
 
 export interface EffectsResult {
   /** Aggregated per (account, asset), worst case first. */

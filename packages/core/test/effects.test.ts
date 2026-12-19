@@ -170,6 +170,22 @@ describe("balance effects", () => {
     });
   });
 
+  it("clawback claimable balance: surfaces the target balance ID from the signer's perspective", () => {
+    expect(effectsOf("benign/decode_only_clawback_claimable_balance.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "clawback_claimable_balance",
+          operationIndex: 0,
+          account: S,
+          balanceId: `00000000${"11".repeat(32)}`,
+          amount: "not_checked",
+        },
+      ],
+      uncovered: [],
+    });
+  });
+
   it("operations without derived effects are listed as uncovered", () => {
     for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_bump_sequence.json", "benign/decode_only_claim_claimable_balance.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
@@ -372,5 +388,34 @@ describe("hostile operations", () => {
     const r = deriveEffects(res.input);
     expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
     expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+  });
+
+  it("clawbackClaimableBalance attributes its own muxed operation source and preserves operationIndex", () => {
+    const muxedIssuer = new MuxedAccount(new Account(ISSUER, "0"), "7");
+    const balanceId = xdr.ClaimableBalanceId.claimableBalanceIdTypeV0(new xdr.Hash(new Uint8Array(32).fill(0xab)));
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(new xdr.Operation({ sourceAccount: null, body: xdr.OperationBody.bumpSequence(new xdr.BumpSequenceOp({ bumpTo: 2n })) }))
+      .addOperation(
+        new xdr.Operation({
+          sourceAccount: decodeAddressToMuxedAccount(muxedIssuer.accountId()),
+          body: xdr.OperationBody.clawbackClaimableBalance(new xdr.ClawbackClaimableBalanceOp({ balanceId })),
+        }),
+      )
+      .build();
+    const res = decodeForAnalysis(tx.toXDR(), Networks.TESTNET);
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.effects).toEqual([eff(S, "native", -200n, 0n)]);
+    expect(r.accountEffects).toEqual([
+      {
+        kind: "clawback_claimable_balance",
+        operationIndex: 1,
+        account: ISSUER,
+        balanceId: `00000000${"ab".repeat(32)}`,
+        amount: "not_checked",
+      },
+    ]);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
   });
 });

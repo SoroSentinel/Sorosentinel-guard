@@ -539,11 +539,22 @@ describe("every result variant renders", () => {
     { kind: "home_domain", operationIndex: 4, account: ACCOUNT, bytesHex: hex("example.com") },
     { kind: "inflation_destination", operationIndex: 5, account: ACCOUNT, destination: OTHER },
     { kind: "merge", operationIndex: 6, account: ACCOUNT, destination: OTHER },
+    { kind: "clawback_claimable_balance", operationIndex: 7, account: ACCOUNT, balanceId: `00000000${"11".repeat(32)}`, amount: "not_checked" },
   ];
 
-  it("handles all seven account effect kinds", () => {
+  it("handles all account effect kinds", () => {
     const text = stub.textOf(view(result({ accountEffects })));
-    for (const expected of ["trustline", "hash_x", "master_weight", "flags_set", "example.com", "inflation_destination", "merge"]) {
+    for (const expected of [
+      "trustline",
+      "hash_x",
+      "master_weight",
+      "flags_set",
+      "example.com",
+      "inflation_destination",
+      "merge",
+      "clawback_claimable_balance",
+      `00000000${"11".repeat(32)}`,
+    ]) {
       expect(text, expected).toContain(expected);
     }
     // Only the fields the operation actually sets are shown (§7c).
