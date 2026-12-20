@@ -1,9 +1,11 @@
-import { Keypair } from "@stellar/stellar-sdk/base";
+import { readFileSync } from "node:fs";
+
+import { Account, Asset, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk/base";
 import { snapshotPayload, type Snapshot } from "@sorosentinel/guard-core";
 import { describe, expect, it } from "vitest";
 
 import { EXAMPLES, LOOKALIKE_OF_DESTINATION, PAYMENT_DESTINATION, exampleById } from "../src/examples.ts";
-import { decodeShare, detectSecretKey, encodeShare, runPlayground } from "../src/run.ts";
+import { buildTechnicalDetails, decodeShare, detectSecretKey, encodeShare, runPlayground, type PlaygroundOutcome } from "../src/run.ts";
 import type { PlaygroundSnapshot } from "../src/snapshot-config.ts";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
@@ -253,5 +255,133 @@ describe("share links", () => {
     expect(decodeShare("")).toBeNull();
     const text = example("payment").text();
     expect(decodeShare(`#tx=${encodeURIComponent(text)}&network=mainnet-ish`)?.network).toBe("input");
+  });
+});
+
+type ResultOutcome = Extract<PlaygroundOutcome, { kind: "result" }>;
+
+async function runResult(text: string, bookText = ""): Promise<ResultOutcome> {
+  const out = await run(text, bookText);
+  if (out.kind !== "result") throw new Error("expected a result");
+  return out;
+}
+
+function nonNull<T>(value: T | null): T {
+  if (value === null) throw new Error("expected a value");
+  return value;
+}
+
+describe("raw technical details panel", () => {
+  it("a plain payment exposes its hash, sequence, fee and single operation", async () => {
+    const out = await runResult(example("payment").text());
+    const d = out.rawDetails;
+    expect(nonNull(d.txHash)).toMatch(/^[0-9a-f]{64}$/);
+    expect(d.txHash).toBe(out.view.txHash);
+    expect(nonNull(d.sequence)).toMatch(/^\d+$/);
+    expect(typeof d.feeStroops).toBe("bigint");
+    expect(d.feeStroops !== null && d.feeStroops > 0n).toBe(true);
+    expect(nonNull(d.feeDisplay)).toContain("stroops");
+    expect(d.opCount).toBe(1);
+    expect(d.opCount).toBe(out.view.operations);
+    expect(d.envelope).toBe("tx");
+    expect(d.envelopeLabel).toBe("Transaction v1");
+  });
+
+  it("a 50-operation transaction counts every operation and still has a hash", async () => {
+    const out = await runResult(example("buried").text());
+    expect(out.rawDetails.opCount).toBe(50);
+    expect(nonNull(out.rawDetails.txHash)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("a fee bump shows the outer and inner fees as exact integer stroops", async () => {
+    const innerSource = Keypair.random();
+    const feePayer = Keypair.random();
+    const inner = new TransactionBuilder(new Account(innerSource.publicKey(), "123456789"), {
+      fee: "500",
+      networkPassphrase: Networks.PUBLIC,
+    })
+      .addOperation(Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: "1" }))
+      .setTimeout(0)
+      .build();
+    inner.sign(innerSource);
+    const feeBump = TransactionBuilder.buildFeeBumpTransaction(feePayer, "500", inner, Networks.PUBLIC);
+    feeBump.sign(feePayer);
+
+    const out = await runResult(feeBump.toXDR());
+    const d = out.rawDetails;
+    expect(d.envelope).toBe("fee_bump");
+    expect(d.envelopeLabel).toBe("Fee bump");
+    expect(nonNull(d.txHash)).toMatch(/^[0-9a-f]{64}$/);
+    expect(nonNull(d.innerTxHash)).toMatch(/^[0-9a-f]{64}$/);
+    expect(d.innerTxHash).not.toBe(d.txHash);
+    expect(typeof d.feeStroops).toBe("bigint");
+    expect(typeof d.innerFeeStroops).toBe("bigint");
+    expect(d.feeStroops).toBe(BigInt(feeBump.fee));
+    expect(d.innerFeeStroops).toBe(BigInt(inner.fee));
+    expect(d.feeDisplay).toBe(`${feeBump.fee} stroops (inner ${inner.fee} stroops)`);
+    expect(nonNull(d.feeDisplay)).not.toContain(".");
+    expect(d.opCount).toBe(1);
+  });
+
+  it("a truncated envelope is unanalyzable with no technical fields", async () => {
+    const out = await runResult(example("truncated").text());
+    expect(out.view.status).toBe("unanalyzable");
+    expect(out.view.statusLabel).toBe("Unanalyzable");
+    expect(out.view.status).not.toBe("no_issues_found");
+    expect(`${out.view.statusLabel} ${out.view.statusNote}`).not.toMatch(/\bsafe\b/i);
+    const d = out.rawDetails;
+    expect(d.txHash).toBeNull();
+    expect(d.innerTxHash).toBeNull();
+    expect(d.sequence).toBeNull();
+    expect(d.feeStroops).toBeNull();
+    expect(d.innerFeeStroops).toBeNull();
+    expect(d.feeDisplay).toBeNull();
+    expect(d.opCount).toBe(0);
+    expect(d.envelope).toBeNull();
+    expect(d.envelopeLabel).toBeNull();
+  });
+
+  it("a failed decode falls back to the result view's hash and operation count", async () => {
+    const out = await runResult(example("payment").text());
+    const fallback = buildTechnicalDetails(null, out.view);
+    expect(fallback.txHash).toBe(out.view.txHash);
+    expect(fallback.opCount).toBe(out.view.operations);
+    expect(fallback.innerTxHash).toBeNull();
+    expect(fallback.sequence).toBeNull();
+    expect(fallback.feeStroops).toBeNull();
+    expect(fallback.innerFeeStroops).toBeNull();
+    expect(fallback.feeDisplay).toBeNull();
+    expect(fallback.envelope).toBeNull();
+    expect(fallback.envelopeLabel).toBeNull();
+  });
+
+  it.each(EXAMPLES.map((e) => [e.id, e] as const))("%s yields a total, well-typed technical view", async (_id, ex) => {
+    const out = await run(ex.text(), ex.book ?? "");
+    if (out.kind !== "result") return;
+    const d = out.rawDetails;
+    if (d.txHash !== null) expect(d.txHash).toMatch(/^[0-9a-f]{64}$/);
+    if (d.innerTxHash !== null) expect(d.innerTxHash).toMatch(/^[0-9a-f]{64}$/);
+    if (d.sequence !== null) expect(d.sequence).toMatch(/^\d+$/);
+    expect(Number.isInteger(d.opCount)).toBe(true);
+    expect(d.opCount).toBeGreaterThanOrEqual(0);
+    if (d.feeStroops !== null) expect(typeof d.feeStroops).toBe("bigint");
+    if (d.innerFeeStroops !== null) expect(typeof d.innerFeeStroops).toBe("bigint");
+    expect(d.feeDisplay === null).toBe(d.feeStroops === null);
+    expect(d.envelopeLabel === null).toBe(d.envelope === null);
+  });
+
+  it("the page builds a semantic <details>/<summary> panel from the catalog's words", () => {
+    const page = readFileSync(new URL("../src/page.ts", import.meta.url), "utf8");
+    expect(page).toContain('node("details"');
+    expect(page).toContain('node("summary", P.technicalDetails.summary)');
+    expect(page).toContain("P.technicalDetails.txHash");
+    expect(page).toContain("P.technicalDetails.innerTxHash");
+    expect(page).toContain("P.technicalDetails.sequence");
+    expect(page).toContain("P.technicalDetails.fee");
+    expect(page).toContain("P.technicalDetails.opCount");
+    expect(page).toContain("P.technicalDetails.envelope");
+    expect(page).toContain("buildTechnicalDetailsElement(outcome.rawDetails)");
+    expect(page).toContain('querySelector(".attribution")');
+    expect(page).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
   });
 });

@@ -1,4 +1,4 @@
-import { classify, containsSecretSeed } from "@sorosentinel/cli";
+import { classify, containsSecretSeed, type CheckRun } from "@sorosentinel/cli";
 import {
   NETWORKS,
   failureView,
@@ -23,7 +23,7 @@ import { PLAYGROUND_SNAPSHOT, isConfigured, pinsFor, type PlaygroundSnapshot } f
  */
 
 export type PlaygroundOutcome =
-  | { readonly kind: "result"; readonly view: ResultView; readonly shareable: boolean }
+  | { readonly kind: "result"; readonly view: ResultView; readonly rawDetails: TechnicalDetailsView; readonly shareable: boolean }
   | { readonly kind: "failure"; readonly view: FailureView; readonly shareable: false };
 
 export interface PlaygroundRequest {
@@ -40,6 +40,21 @@ export interface PlaygroundDeps {
   readonly fetch?: typeof fetch;
   /** Test seam; the page uses PLAYGROUND_SNAPSHOT. */
   readonly config?: PlaygroundSnapshot | null;
+}
+
+export type EnvelopeKind = "tx_v0" | "tx" | "fee_bump";
+
+/** The decoded envelope fields behind the "Raw technical details" panel; nulls when decode failed. */
+export interface TechnicalDetailsView {
+  readonly txHash: string | null;
+  readonly innerTxHash: string | null;
+  readonly sequence: string | null;
+  readonly feeStroops: bigint | null;
+  readonly innerFeeStroops: bigint | null;
+  readonly feeDisplay: string | null;
+  readonly opCount: number;
+  readonly envelope: EnvelopeKind | null;
+  readonly envelopeLabel: string | null;
 }
 
 const NO_NETWORK: typeof fetch = () => Promise.reject(new Error("the playground makes no network requests"));
@@ -80,7 +95,8 @@ export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps
     const failure = outcome.failure ?? { code: "unexpected", message: "", note: null };
     return { kind: "failure", view: failureView(failure), shareable: false };
   }
-  return { kind: "result", view: forPlayground(outcome.view, book !== null), shareable: isShareable(req.text) };
+  const view = forPlayground(outcome.view, book !== null);
+  return { kind: "result", view, rawDetails: buildTechnicalDetails(outcome.run, view), shareable: isShareable(req.text) };
 }
 
 /**
@@ -97,6 +113,57 @@ function forPlayground(view: ResultView, bookGiven: boolean): ResultView {
     // No book typed is not an unreadable book: say nothing rather than report a failure.
     bookUnavailable: bookGiven && view.bookUnavailable,
   };
+}
+
+/**
+ * The raw envelope fields for the collapsible technical panel. Pure and total:
+ * a failed decode (or an auth entry) still yields a view, with nulls and the
+ * operation count the result view already showed. Fees stay integer stroops
+ * (`bigint`, never floating point) and are only formatted for display.
+ */
+export function buildTechnicalDetails(run: CheckRun | null, view: ResultView): TechnicalDetailsView {
+  const tx = run?.tx ?? null;
+  const feeBumpFee = tx?.feeBumpFee;
+  const feeStroops = feeBumpFee === undefined ? parseStroops(tx?.fee) : parseStroops(feeBumpFee);
+  const innerFeeStroops = feeBumpFee === undefined ? null : parseStroops(tx?.fee);
+  const feeDisplay =
+    feeStroops === null
+      ? null
+      : innerFeeStroops === null
+        ? `${feeStroops.toString()} ${P.technicalDetails.stroopsUnit}`
+        : `${feeStroops.toString()} ${P.technicalDetails.stroopsUnit} (${P.technicalDetails.innerFeeLabel} ${innerFeeStroops.toString()} ${P.technicalDetails.stroopsUnit})`;
+  return {
+    txHash: tx?.txHash ?? view.txHash,
+    innerTxHash: tx?.innerTxHash ?? null,
+    sequence: tx?.sequence ?? null,
+    feeStroops,
+    innerFeeStroops,
+    feeDisplay,
+    opCount: tx !== null ? tx.operations.length : view.operations,
+    envelope: tx?.envelope ?? null,
+    envelopeLabel: tx === null ? null : envelopeLabel(tx.envelope),
+  };
+}
+
+/** Strictly integer stroops; anything that is not a decimal integer string is unavailable. */
+function parseStroops(raw: string | undefined): bigint | null {
+  if (raw === undefined || !/^-?\d+$/.test(raw)) return null;
+  return BigInt(raw);
+}
+
+function envelopeLabel(kind: EnvelopeKind): string {
+  switch (kind) {
+    case "tx_v0":
+      return P.technicalDetails.envelopeKinds.tx_v0;
+    case "tx":
+      return P.technicalDetails.envelopeKinds.tx;
+    case "fee_bump":
+      return P.technicalDetails.envelopeKinds.fee_bump;
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
 }
 
 /**

@@ -37,6 +37,27 @@ with sync_playwright() as p:
                 seed = pg.locator("#input").input_value()
                 ok(seed not in pg.content().replace(f'>{seed}<','') and pg.evaluate("location.hash") == "", f"[{scheme}] secret not echoed in result, not in URL")
             if ex == "buried": ok(pg.evaluate("location.hash").startswith("#tx="), f"[{scheme}] share hash set")
+            tech = pg.locator("#result details.technical-details")
+            if ex in ("buried", "payment", "otherSource", "sep7"):
+                ok(tech.count() == 1, f"[{scheme}] {ex}: one technical details panel")
+                ok(tech.get_attribute("open") is None, f"[{scheme}] {ex}: technical details collapsed by default")
+                ok(pg.locator("#result details.technical-details > summary").inner_text().strip() == "Raw technical details", f"[{scheme}] {ex}: summary text")
+                pg.click("#result details.technical-details > summary")
+                ok(tech.get_attribute("open") is not None, f"[{scheme}] {ex}: technical details expands on click")
+                dtxt = tech.inner_text()
+                ok(re.search(r"[0-9a-f]{64}", dtxt) is not None, f"[{scheme}] {ex}: expanded panel shows a 64-char tx hash")
+                ok("stroops" in dtxt, f"[{scheme}] {ex}: expanded panel shows the fee in stroops")
+                if ex in ("buried", "payment"):
+                    ops = "50" if ex == "buried" else "1"
+                    ok(re.search(rf"Operation count\s+{ops}\b", dtxt) is not None, f"[{scheme}] {ex}: expanded panel shows operation count {ops}")
+            elif ex == "truncated":
+                ok(tech.count() == 1, f"[{scheme}] truncated: one technical details panel")
+                ok(tech.get_attribute("open") is None, f"[{scheme}] truncated: technical details collapsed by default")
+                pg.click("#result details.technical-details > summary")
+                ok(tech.get_attribute("open") is not None, f"[{scheme}] truncated: technical details expands on click")
+                dtxt = tech.inner_text()
+                ok("Unavailable (not decoded)" in dtxt, f"[{scheme}] truncated: unavailable fields rendered")
+                ok(re.search(r"Operation count\s+0\b", dtxt) is not None, f"[{scheme}] truncated: operation count 0 rendered")
             if scheme == "light" and ex in ("buried","lookalike","secret"): pg.screenshot(path=f"{out}/02-{ex}.png", full_page=True)
             if scheme == "dark" and ex == "buried": pg.screenshot(path=f"{out}/03-dark-buried.png", full_page=True)
         # share link reload
@@ -50,6 +71,9 @@ with sync_playwright() as p:
         pg.close()
     m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True)
     m.goto(url); m.click("button[data-example=buried]"); m.wait_for_function("document.querySelector('#result').dataset.status === 'findings'")
+    m.click("#result details.technical-details > summary")
+    ok(m.locator("#result details.technical-details").get_attribute("open") is not None, "mobile: technical details expands")
+    ok(re.search(r"[0-9a-f]{64}", m.locator("#result details.technical-details").inner_text()) is not None, "mobile: expanded panel shows the tx hash")
     ow = m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"); ok(ow, "mobile: no horizontal overflow")
     m.screenshot(path=f"{out}/04-mobile.png", full_page=True)
     b.close()

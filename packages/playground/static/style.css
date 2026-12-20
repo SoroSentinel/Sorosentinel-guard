@@ -335,6 +335,42 @@ dl.fields {
   font-size: 14px;
 }
 
+/* Collapsible technical details panel rendered inside #result. */
+.technical-details {
+  margin: 14px 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--bg);
+}
+
+.technical-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--fg);
+  user-select: none;
+}
+
+.technical-details[open] summary {
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.technical-details dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 520px) {
+  .technical-details .pair {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
 .banner {
   margin: 12px 0;
   padding: 10px 12px;

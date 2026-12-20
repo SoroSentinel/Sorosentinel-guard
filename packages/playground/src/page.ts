@@ -2,7 +2,7 @@ import { NETWORKS, T, type NetworkChoice } from "@sorosentinel/guard-extension";
 import { node, renderFailure, renderResult } from "@sorosentinel/guard-extension/render";
 
 import { EXAMPLES, exampleById, type ExampleGroup } from "./examples.ts";
-import { decodeShare, detectSecretKey, encodeShare, runPlayground } from "./run.ts";
+import { decodeShare, detectSecretKey, encodeShare, runPlayground, type TechnicalDetailsView } from "./run.ts";
 import { PLAYGROUND_SNAPSHOT, isConfigured } from "./snapshot-config.ts";
 import { P } from "./strings.ts";
 
@@ -118,6 +118,30 @@ function buildExamples(): void {
 
 let running = 0;
 
+/**
+ * The collapsible "Raw technical details" panel. Built with `node(...)` only,
+ * which writes `textContent`: a hash, label or fee can never become markup.
+ * Collapsed by default (`open` is never set).
+ */
+function buildTechnicalDetailsElement(details: TechnicalDetailsView): HTMLDetailsElement {
+  const panel = node("details", undefined, "technical-details");
+  panel.append(node("summary", P.technicalDetails.summary));
+  const dl = node("dl", undefined, "fields");
+  const addRow = (label: string, value: string, mono = false): void => {
+    const row = node("div", undefined, "pair");
+    row.append(node("dt", label), node("dd", value, mono ? "mono" : undefined));
+    dl.append(row);
+  };
+  addRow(P.technicalDetails.txHash, details.txHash ?? P.technicalDetails.unavailable, details.txHash !== null);
+  if (details.innerTxHash !== null) addRow(P.technicalDetails.innerTxHash, details.innerTxHash, true);
+  addRow(P.technicalDetails.sequence, details.sequence ?? P.technicalDetails.unavailable, details.sequence !== null);
+  addRow(P.technicalDetails.fee, details.feeDisplay ?? P.technicalDetails.unavailable, details.feeDisplay !== null);
+  addRow(P.technicalDetails.opCount, String(details.opCount), true);
+  if (details.envelopeLabel !== null) addRow(P.technicalDetails.envelope, details.envelopeLabel);
+  panel.append(dl);
+  return panel;
+}
+
 async function check(): Promise<void> {
   const ticket = ++running;
   ui.check.disabled = true;
@@ -139,6 +163,11 @@ async function check(): Promise<void> {
       clearHash();
     } else {
       renderResult(ui.result, outcome.view);
+      // The technical panel sits above the attribution footer, which stays last.
+      const technicalPanel = buildTechnicalDetailsElement(outcome.rawDetails);
+      const attribution = ui.result.querySelector(".attribution");
+      if (attribution !== null) ui.result.insertBefore(technicalPanel, attribution);
+      else ui.result.append(technicalPanel);
       // Offline, a result with findings is still `partial`; colour by what was found.
       ui.result.dataset["status"] = outcome.view.findings.length > 0 || (outcome.view.book?.lookalikes ?? 0) > 0 ? "findings" : outcome.view.status;
       const hash = encodeShare(ui.input.value, network);

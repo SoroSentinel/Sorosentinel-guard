@@ -60,6 +60,23 @@ export const P = {
     message: "Refused: the input contains a Stellar secret key (S...). It was cleared and never stored or sent.",
     note: "SoroSentinel only needs the unsigned transaction. Anyone who has seen that key can control the account; if it was shared anywhere, move the funds to a new account.",
   },
+  technicalDetails: {
+    summary: "Raw technical details",
+    txHash: "Signing tx hash",
+    innerTxHash: "Inner tx hash",
+    sequence: "Sequence number",
+    fee: "Fee",
+    opCount: "Operation count",
+    envelope: "Envelope type",
+    envelopeKinds: {
+      tx_v0: "Transaction v0",
+      tx: "Transaction v1",
+      fee_bump: "Fee bump",
+    },
+    stroopsUnit: "stroops",
+    innerFeeLabel: "inner",
+    unavailable: "Unavailable (not decoded)",
+  },
 } as const;
 
 export const EXAMPLE_TEXT = {
