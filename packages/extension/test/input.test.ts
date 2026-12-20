@@ -1,8 +1,10 @@
 import { Keypair } from "@stellar/stellar-sdk/base";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { collectLinks, readPageLinks } from "../src/browser/page-scan.ts";
 import type { NetworkChoice } from "../src/config.ts";
 import { inspect } from "../src/inspect.ts";
+import { detectSep7Links, MAX_PAGE_LINKS } from "../src/sep7.ts";
 import { T } from "../src/strings.ts";
 import { asOf, authEntry, countingFetch, envelope, jsonResponse, noFetch, settings } from "./helpers.ts";
 
@@ -96,5 +98,55 @@ describe("inspect: an envelope", () => {
     expect(outcome.run?.kind).toBe("auth_entry");
     expect(outcome.view?.note).toBe(T.result.authEntryNote);
     expect(outcome.view?.authEntry).not.toBeNull();
+  });
+});
+
+describe("collectLinks", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function anchor(href: string, textContent: string) {
+    return Object.freeze({
+      getAttribute: (name: string) => (name === "href" ? href : null),
+      textContent,
+    });
+  }
+
+  it("reads only anchors, skips malformed requests and sees links added between scans", () => {
+    const addEventListener = vi.fn();
+    const ordinary = Object.freeze({ ...anchor("https://example.test/", "Home"), addEventListener });
+    const malformed = anchor("web+stellar:tx?xdr=", "Incomplete");
+    const anchors = [ordinary, malformed];
+    // Each scan sees a static list. Writes to the document or its anchors must fail.
+    const page = Object.freeze({
+      addEventListener,
+      get forms(): never {
+        throw new Error("A link scan must not read forms");
+      },
+      querySelectorAll(selector: string) {
+        expect(selector).toBe("a[href]");
+        return Object.freeze([...anchors]);
+      },
+    });
+    vi.stubGlobal("document", page);
+
+    expect(collectLinks()).toEqual([{ href: "web+stellar:tx?xdr=", text: "Incomplete" }]);
+    const href = `web+stellar:tx?xdr=${encodeURIComponent(envelope("benign", "payment_native"))}`;
+    anchors.push(anchor(href, "Pay"));
+    const result = detectSep7Links(readPageLinks(collectLinks()));
+    expect(result.links).toEqual([{ href, label: "Pay" }]);
+    expect(result.skipped).toBe(1);
+    expect(addEventListener).not.toHaveBeenCalled();
+  });
+
+  it("stops reading the page at the candidate limit", () => {
+    const limit = MAX_PAGE_LINKS * 4;
+    const extra = { getAttribute: vi.fn(() => "web+stellar:tx") };
+    const anchors = [...Array.from({ length: limit }, () => anchor("web+stellar:tx", "")), extra];
+    vi.stubGlobal("document", { querySelectorAll: () => anchors });
+
+    expect(collectLinks()).toHaveLength(limit);
+    expect(extra.getAttribute).not.toHaveBeenCalled();
   });
 });
