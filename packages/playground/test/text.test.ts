@@ -36,19 +36,24 @@ describe("page source rules", () => {
   it("never writes HTML from data", () => expect(sources).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/));
   it("has no dynamic code", () => expect(sources).not.toMatch(/\beval\(|new Function/));
   it("makes no network calls of its own", () => expect(sources).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/));
-  it("the page allows exactly the configured snapshot origin, or nothing at all", () => {
-    const html = read("../static/index.html");
-    const meta = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/);
+  it("keeps scripts local and only allows connections to the configured snapshot origin", () => {
+    const html = read("../static/index.html").replace(/<!--[\s\S]*?-->/g, "");
+    const meta = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i);
     expect(meta).not.toBeNull();
-    const directive = (meta?.[1] ?? "")
+    const directives = (meta?.[1] ?? "")
       .split(";")
-      .map((d) => d.trim())
-      .find((d) => d.startsWith("connect-src"));
-    if (isConfigured(PLAYGROUND_SNAPSHOT)) {
-      expect(directive).toBe(`connect-src ${new URL(PLAYGROUND_SNAPSHOT.url).origin}`);
-    } else {
-      expect(directive).toBe("connect-src 'none'");
-    }
+      .map((d) => d.trim().replace(/\s+/g, " "))
+      .filter(Boolean);
+    const origin = isConfigured(PLAYGROUND_SNAPSHOT) ? new URL(PLAYGROUND_SNAPSHOT.url).origin : "'none'";
+    expect(directives.sort()).toEqual([
+      "base-uri 'none'",
+      `connect-src ${origin}`,
+      "default-src 'none'",
+      "form-action 'none'",
+      "img-src 'self' data:",
+      "script-src 'self'",
+      "style-src 'self'",
+    ]);
   });
   it("the page has no visible text of its own", () => {
     const html = read("../static/index.html");
