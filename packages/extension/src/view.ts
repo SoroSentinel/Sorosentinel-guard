@@ -298,6 +298,27 @@ function accountFields(c: AccountEffect): [string, string][] {
       return [["destination", c.destination]];
     case "merge":
       return [["destination", c.destination]];
+    case "pool_withdraw":
+      return [
+        ["pool_id", c.poolId],
+        ["shares_in_stroops", c.sharesIn.toString()],
+        ["min_amount_a_stroops", c.minAmountA.toString()],
+        ["min_amount_b_stroops", c.minAmountB.toString()],
+      ];
+    case "sponsorship": {
+      const out: [string, string][] = [["change", c.change]];
+      if (c.sponsored !== null) out.push(["sponsored", c.sponsored]);
+      return out;
+    }
+    case "sponsorship_revoke":
+      return [["target", c.target]];
+    case "trustline_flags":
+      return [
+        ["trustor", c.trustor],
+        ["asset", assetLabel(c.asset)],
+        ["flags_set", String(c.set)],
+        ["flags_clear", String(c.clear)],
+      ];
   }
 }
 

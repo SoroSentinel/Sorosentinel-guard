@@ -53,7 +53,71 @@ export function deriveEffects(input: AnalysisInput, contract?: ContractEffects):
     }
   });
 
+  for (const open of unmatchedSponsorships(input)) {
+    accountEffects.push({ kind: "sponsorship", operationIndex: open.index, account: open.account, change: "unclosed", sponsored: open.sponsored });
+  }
+  // The contract is operation order; the unclosed pass appends out of order, so a
+  // stable sort by operation index restores it (ties keep insertion order).
+  accountEffects.sort((a, b) => a.operationIndex - b.operationIndex);
+
   return { effects: aggregate(deltas), accountEffects, uncovered };
+}
+
+/**
+ * Begin/end sponsoring form a stack within one transaction (CAP-33): each begin is
+ * closed by a later end. Any begin still open at the end of the transaction is
+ * unclosed and is surfaced so a signer sees the dangling sponsorship.
+ */
+function unmatchedSponsorships(input: AnalysisInput): { index: number; account: string; sponsored: string }[] {
+  const open: { index: number; account: string; sponsored: string }[] = [];
+  input.operations.forEach((op, index) => {
+    if (op.body.type === "beginSponsoringFutureReserves") {
+      const source = input.tx.operations[index]?.source.account ?? input.tx.source.account;
+      open.push({ index, account: source, sponsored: accountId(op.body.beginSponsoringFutureReservesOp.sponsoredId) });
+    } else if (op.body.type === "endSponsoringFutureReserves") {
+      open.pop();
+    }
+  });
+  return open;
+}
+
+/** The ledger entry or signer a revokeSponsorship targets, as a stable descriptor string. */
+function revokeTarget(op: xdr.RevokeSponsorshipOp): string {
+  switch (op.type) {
+    case "revokeSponsorshipLedgerEntry":
+      return ledgerEntryTarget(op.ledgerKey);
+    case "revokeSponsorshipSigner":
+      return `signer:${accountId(op.signer.accountId)}:${SignerKey.encodeSignerKey(op.signer.signerKey)}`;
+    default:
+      return assertNever(op);
+  }
+}
+
+function ledgerEntryTarget(key: xdr.LedgerKey): string {
+  switch (key.type) {
+    case "account":
+      return `account:${accountId(key.account.accountId)}`;
+    case "trustline":
+      return `trustline:${accountId(key.trustLine.accountId)}`;
+    case "offer":
+      return `offer:${accountId(key.offer.sellerId)}:${key.offer.offerId.toString()}`;
+    case "data":
+      return `data:${accountId(key.data.accountId)}`;
+    case "claimableBalance":
+      return "claimable_balance";
+    case "liquidityPool":
+      return "liquidity_pool";
+    case "contractData":
+      return "contract_data";
+    case "contractCode":
+      return "contract_code";
+    case "configSetting":
+      return "config_setting";
+    case "ttl":
+      return "ttl";
+    default:
+      return assertNever(key);
+  }
 }
 
 /**
@@ -140,19 +204,49 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       const amount = positive(op.amount);
       return balances([{ account: source, asset: assetKey(op.asset), min: -amount, max: -amount }]);
     }
+    case "beginSponsoringFutureReserves": {
+      // The source sponsors the reserves of `sponsoredId` until a matching end.
+      const op = body.beginSponsoringFutureReservesOp;
+      return changes([{ kind: "sponsorship", operationIndex: index, account: source, change: "begin", sponsored: accountId(op.sponsoredId) }]);
+    }
+    case "endSponsoringFutureReserves":
+      // The source (the sponsored account) ends the sponsorship block it is in.
+      return changes([{ kind: "sponsorship", operationIndex: index, account: source, change: "end", sponsored: null }]);
+    case "revokeSponsorship":
+      // Reserve obligation shifts back; `target` names the entry or signer revoked.
+      return changes([{ kind: "sponsorship_revoke", operationIndex: index, account: source, target: revokeTarget(body.revokeSponsorshipOp) }]);
+    case "setTrustLineFlags": {
+      // The issuer (source) sets/clears flags on the trustor's trustline for one asset (PE3).
+      const op = body.setTrustLineFlagsOp;
+      return changes([
+        { kind: "trustline_flags", operationIndex: index, account: source, trustor: accountId(op.trustor), asset: assetKey(op.asset), set: op.setFlags, clear: op.clearFlags },
+      ]);
+    }
+    case "liquidityPoolWithdraw": {
+      // Burns exactly `amount` pool shares for at least minAmountA/minAmountB of the
+      // two pool assets. The pool's asset pair needs ledger data, so only the pool
+      // id, the share outflow and the minimum received bounds are derived.
+      const op = body.liquidityPoolWithdrawOp;
+      return changes([
+        {
+          kind: "pool_withdraw",
+          operationIndex: index,
+          account: source,
+          poolId: hex(op.liquidityPoolId.toBytes()),
+          sharesIn: positive(op.amount),
+          minAmountA: nonNegative(op.minAmountA),
+          minAmountB: nonNegative(op.minAmountB),
+        },
+      ]);
+    }
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
     case "claimClaimableBalance":
-    case "beginSponsoringFutureReserves":
-    case "endSponsoringFutureReserves":
-    case "revokeSponsorship":
     case "clawback":
     case "clawbackClaimableBalance":
-    case "setTrustLineFlags":
     case "liquidityPoolDeposit":
-    case "liquidityPoolWithdraw":
     case "invokeHostFunction":
     case "extendFootprintTtl":
     case "restoreFootprint":
@@ -305,6 +399,13 @@ function signerType(key: xdr.SignerKey): SignerType {
 function positive(amount: bigint): bigint {
   if (amount <= 0n) {
     throw new InvalidOperation("non-positive amount");
+  }
+  return amount;
+}
+
+function nonNegative(amount: bigint): bigint {
+  if (amount < 0n) {
+    throw new InvalidOperation("negative amount");
   }
   return amount;
 }

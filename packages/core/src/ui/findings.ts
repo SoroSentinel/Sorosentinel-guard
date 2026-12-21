@@ -428,6 +428,27 @@ function accountEffectFields(e: AccountEffect): [string, string][] {
       return [["destination", e.destination]];
     case "merge":
       return [["destination", e.destination]];
+    case "pool_withdraw":
+      return [
+        ["pool_id", e.poolId],
+        ["shares_in_stroops", e.sharesIn.toString()],
+        ["min_amount_a_stroops", e.minAmountA.toString()],
+        ["min_amount_b_stroops", e.minAmountB.toString()],
+      ];
+    case "sponsorship": {
+      const out: [string, string][] = [["change", e.change]];
+      if (e.sponsored !== null) out.push(["sponsored", e.sponsored]);
+      return out;
+    }
+    case "sponsorship_revoke":
+      return [["target", e.target]];
+    case "trustline_flags":
+      return [
+        ["trustor", e.trustor],
+        ["asset", e.asset],
+        ["flags_set", String(e.set)],
+        ["flags_clear", String(e.clear)],
+      ];
     default:
       return assertNever(e);
   }

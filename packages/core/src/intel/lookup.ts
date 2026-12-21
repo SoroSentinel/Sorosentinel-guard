@@ -76,6 +76,15 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
       case "thresholds":
       case "flags":
       case "home_domain":
+      case "pool_withdraw":
+      case "sponsorship_revoke":
+        break;
+      case "sponsorship":
+        if (e.sponsored !== null) addAccount(e.sponsored, "balance");
+        break;
+      case "trustline_flags":
+        addAccount(e.trustor, "balance");
+        addAsset(e.asset, "trustline");
         break;
       default: {
         const never: never = e;

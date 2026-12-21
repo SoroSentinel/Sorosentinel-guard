@@ -328,3 +328,50 @@ describe("hostile operations", () => {
     expect(rawPayment(credit4("USD"), 7n).effects.map((e) => e.asset)).toContain(`USD:${ISSUER}`);
   });
 });
+
+describe("account-control effects (sponsorship, liquidity pool, trustline flags)", () => {
+  it("liquidity pool withdraw surfaces pool-share outflow and minimum received bounds", () => {
+    const r = effectsOf("benign/decode_only_liquidity_pool_withdraw.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.accountEffects).toEqual([
+      {
+        kind: "pool_withdraw",
+        operationIndex: 0,
+        account: S,
+        poolId: "22".repeat(32),
+        sharesIn: 10_000_000n,
+        minAmountA: 5_000_000n,
+        minAmountB: 5_000_000n,
+      },
+    ]);
+  });
+
+  it("begin sponsoring surfaces sponsor and sponsored, and flags the unclosed block", () => {
+    const r = effectsOf("benign/decode_only_begin_sponsoring_future_reserves.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.accountEffects).toEqual([
+      { kind: "sponsorship", operationIndex: 0, account: S, change: "begin", sponsored: OTHER },
+      { kind: "sponsorship", operationIndex: 0, account: S, change: "unclosed", sponsored: OTHER },
+    ]);
+  });
+
+  it("end sponsoring surfaces the account ending the block", () => {
+    const r = effectsOf("benign/decode_only_end_sponsoring_future_reserves.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.accountEffects).toEqual([{ kind: "sponsorship", operationIndex: 0, account: S, change: "end", sponsored: null }]);
+  });
+
+  it("revoke sponsorship names the revoked ledger entry", () => {
+    const r = effectsOf("benign/decode_only_revoke_sponsorship.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.accountEffects).toEqual([{ kind: "sponsorship_revoke", operationIndex: 0, account: S, target: `account:${OTHER}` }]);
+  });
+
+  it("set trustline flags decodes the set and clear bitmasks for the trustor and asset", () => {
+    const r = effectsOf("benign/decode_only_set_trust_line_flags.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.accountEffects).toEqual([
+      { kind: "trustline_flags", operationIndex: 0, account: S, trustor: OTHER, asset: USDC, set: 1, clear: 0 },
+    ]);
+  });
+});

@@ -61,7 +61,23 @@ export type AccountEffect =
   | { kind: "home_domain"; operationIndex: number; account: string; bytesHex: string }
   | { kind: "inflation_destination"; operationIndex: number; account: string; destination: string }
   /** The account is removed and its entire native balance moves to `destination` (amount unknown without ledger data). */
-  | { kind: "merge"; operationIndex: number; account: string; destination: string };
+  | { kind: "merge"; operationIndex: number; account: string; destination: string }
+  /** Liquidity-pool withdraw: `sharesIn` pool shares burned for at least `minAmountA`/`minAmountB` of the two pool assets, which are identified only by `poolId` without ledger data. */
+  | {
+      kind: "pool_withdraw";
+      operationIndex: number;
+      account: string;
+      poolId: string;
+      sharesIn: bigint;
+      minAmountA: bigint;
+      minAmountB: bigint;
+    }
+  /** Reserve sponsorship. `change` is `begin` (source sponsors `sponsored`), `end` (source leaves the block), or `unclosed` (a `begin` with no matching `end` in the transaction). */
+  | { kind: "sponsorship"; operationIndex: number; account: string; change: "begin" | "end" | "unclosed"; sponsored: string | null }
+  /** Reserve sponsorship revoked for the ledger entry or signer named by `target`. */
+  | { kind: "sponsorship_revoke"; operationIndex: number; account: string; target: string }
+  /** Issuer (`account`) sets or clears authorization/clawback flags on `trustor`'s trustline for `asset`. */
+  | { kind: "trustline_flags"; operationIndex: number; account: string; trustor: string; asset: string; set: number; clear: number };
 
 export interface EffectsResult {
   /** Aggregated per (account, asset), worst case first. */
