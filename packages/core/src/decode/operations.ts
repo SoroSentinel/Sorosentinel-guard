@@ -22,19 +22,19 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "createPassiveSellOffer":
     case "manageBuyOffer":
     case "createClaimableBalance":
+    case "claimClaimableBalance":
+    case "clawback":
+    case "clawbackClaimableBalance":
+    case "liquidityPoolDeposit":
       return "effects";
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "claimClaimableBalance":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
     case "revokeSponsorship":
-    case "clawback":
-    case "clawbackClaimableBalance":
     case "setTrustLineFlags":
-    case "liquidityPoolDeposit":
     case "liquidityPoolWithdraw":
     case "extendFootprintTtl":
     case "restoreFootprint":

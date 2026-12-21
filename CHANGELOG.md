@@ -4,6 +4,7 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Effects for `clawback`, `clawbackClaimableBalance`, `claimClaimableBalance` and `liquidityPoolDeposit`. `clawback`: the target account loses exactly `amount` and the issuer (the operation source) takes it back, both with `ledger` assurance in integer stroops; the native asset, a zero amount and a clawback from the source itself are `invalid_operation`. `clawbackClaimableBalance` and `claimClaimableBalance`: a new account effect carries the balance ID and `amount: "not_checked"`, because the amount and asset live in the ledger entry, not in the transaction; an unknown amount is never reported as 0. `liquidityPoolDeposit`: a new account effect carries the pool ID, the worst-case `maxAmountA` and `maxAmountB` and the price bounds; the pool's assets are not in the transaction, so no balance effect is derived for them. Zero amounts or non-positive prices are `invalid_operation`. The CLI, extension and UI show the new fields. Closes #128, #129, #130, #131.
 - Fixed: on screens narrower than 900px the playground was wider than the screen (879px at a 390px phone width), because the one-column layout could not shrink below the long install command in the terminal box. That line now scrolls inside its own box.
 
 ## [0.2.0] - 2026-12-03

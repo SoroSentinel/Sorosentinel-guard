@@ -22,6 +22,7 @@ const OTHER = key(2).publicKey();
 const ISSUER = key(3).publicKey();
 const FEE_PAYER = key(4).publicKey();
 const USDC = `USDC:${ISSUER}`;
+const BALANCE_ID = "00000000" + "11".repeat(32);
 
 function effectsOf(fixture: string): EffectsResult {
   const f = JSON.parse(readFileSync(new URL(fixture, FIXTURES), "utf8")) as { xdr: string; network_passphrase: string };
@@ -157,8 +158,51 @@ describe("balance effects", () => {
     });
   });
 
+  it("clawback: the target loses exactly the amount, the issuer takes it back (ledger, integer stroops)", () => {
+    expect(effectsOf("benign/decode_only_clawback.json")).toEqual({
+      effects: [eff(OTHER, USDC, -10_000_000n, -10_000_000n), eff(S, "native", -100n, 0n), eff(S, USDC, 10_000_000n, 10_000_000n)],
+      accountEffects: [],
+      uncovered: [],
+    });
+  });
+
+  it("clawbackClaimableBalance: surfaces the balance id; the amount is not_checked, not 0", () => {
+    const r = effectsOf("benign/decode_only_clawback_claimable_balance.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+    expect(r.accountEffects).toEqual([
+      { kind: "clawback_claimable_balance", operationIndex: 0, account: S, balanceId: BALANCE_ID, amount: "not_checked" },
+    ]);
+  });
+
+  it("claimClaimableBalance: records the claim with amount not_checked, never a 0 balance change", () => {
+    const r = effectsOf("benign/decode_only_claim_claimable_balance.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+    expect(r.accountEffects).toEqual([
+      { kind: "claim_claimable_balance", operationIndex: 0, account: S, balanceId: BALANCE_ID, amount: "not_checked" },
+    ]);
+  });
+
+  it("liquidityPoolDeposit: records the worst-case maximums and the price bounds as exact integers", () => {
+    const r = effectsOf("benign/decode_only_liquidity_pool_deposit.json");
+    expect(r.uncovered).toEqual([]);
+    expect(r.accountEffects).toEqual([
+      {
+        kind: "liquidity_pool_deposit",
+        operationIndex: 0,
+        account: S,
+        poolId: "22".repeat(32),
+        maxAmountA: 100_000_000n,
+        maxAmountB: 100_000_000n,
+        minPrice: { n: 9, d: 10 },
+        maxPrice: { n: 11, d: 10 },
+      },
+    ]);
+  });
+
   it("operations without derived effects are listed as uncovered", () => {
-    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_clawback.json", "benign/decode_only_claim_claimable_balance.json"]) {
+    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_set_trust_line_flags.json", "benign/decode_only_liquidity_pool_withdraw.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
     }
   });
@@ -208,6 +252,45 @@ describe("hostile operations", () => {
     const r = deriveEffects(res.input);
     expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
     expect(r.accountEffects).toEqual([]);
+  });
+
+  it.each([
+    ["clawback of the native asset", () => xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset: xdr.Asset.assetTypeNative(), from: decodeAddressToMuxedAccount(OTHER), amount: 5n }))],
+    ["clawback of 0", () => xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset: credit4("USDC"), from: decodeAddressToMuxedAccount(OTHER), amount: 0n }))],
+    ["clawback from the source itself", () => xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset: credit4("USDC"), from: decodeAddressToMuxedAccount(S), amount: 5n }))],
+    [
+      "pool deposit with a zero maximum",
+      () =>
+        xdr.OperationBody.liquidityPoolDeposit(
+          new xdr.LiquidityPoolDepositOp({
+            liquidityPoolId: xdr.PoolId.fromXDR(new Uint8Array(32).fill(0x22)),
+            maxAmountA: 0n,
+            maxAmountB: 5n,
+            minPrice: new xdr.Price({ n: 1, d: 1 }),
+            maxPrice: new xdr.Price({ n: 2, d: 1 }),
+          }),
+        ),
+    ],
+    [
+      "pool deposit with a zero price denominator",
+      () =>
+        xdr.OperationBody.liquidityPoolDeposit(
+          new xdr.LiquidityPoolDepositOp({
+            liquidityPoolId: xdr.PoolId.fromXDR(new Uint8Array(32).fill(0x22)),
+            maxAmountA: 5n,
+            maxAmountB: 5n,
+            minPrice: new xdr.Price({ n: 1, d: 0 }),
+            maxPrice: new xdr.Price({ n: 2, d: 1 }),
+          }),
+        ),
+    ],
+  ])("%s is marked invalid, never a clean effect", (_n, build) => {
+    const res = rawOp(build());
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.accountEffects).toEqual([]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
   });
 
   function rawPayment(asset: xdr.Asset, amount: bigint): EffectsResult {

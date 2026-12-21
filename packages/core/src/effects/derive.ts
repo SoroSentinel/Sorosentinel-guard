@@ -5,7 +5,7 @@ import { accountRef } from "../decode/account.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import { InvalidOperation, accountId, assetKey, creditKey } from "./asset.ts";
 import type { ContractEffects, Delta } from "./contract.ts";
-import type { AccountEffect, BalanceEffect, EffectsResult, SignerType, UncoveredOperation } from "./types.ts";
+import type { AccountEffect, BalanceEffect, EffectsResult, PoolPrice, SignerType, UncoveredOperation } from "./types.ts";
 
 type LedgerDelta = Omit<Delta, "assurance">;
 
@@ -21,8 +21,9 @@ const MAX_WEIGHT = 255;
 /**
  * Derives effects per affected account: balance changes (the fee, payment,
  * createAccount, both path payments, the three offer operations,
- * createClaimableBalance) and account changes (changeTrust,
- * setOptions, accountMerge). With `contract`, the effects of the
+ * createClaimableBalance, clawback) and account changes (changeTrust,
+ * setOptions, accountMerge, claim and clawback of claimable balances,
+ * liquidityPoolDeposit). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
  * `uncovered`, so callers can never mistake missing effects for none.
@@ -140,18 +141,52 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       const amount = positive(op.amount);
       return balances([{ account: source, asset: assetKey(op.asset), min: -amount, max: -amount }]);
     }
+    case "clawback": {
+      // The issuer (the operation source; the network rejects anyone else) takes
+      // exactly `amount` of the asset back from `from`.
+      const op = body.clawbackOp;
+      const amount = positive(op.amount);
+      if (op.asset.type === "assetTypeNative") throw new InvalidOperation("clawback of the native asset");
+      const target = accountRef(op.from).account;
+      if (target === source) throw new InvalidOperation("clawback from the issuer itself");
+      const asset = assetKey(op.asset);
+      return balances([
+        { account: target, asset, min: -amount, max: -amount },
+        { account: source, asset, min: amount, max: amount },
+      ]);
+    }
+    case "clawbackClaimableBalance":
+      return changes([
+        { kind: "clawback_claimable_balance", operationIndex: index, account: source, balanceId: body.clawbackClaimableBalanceOp.balanceId.toXDR("hex"), amount: "not_checked" },
+      ]);
+    case "claimClaimableBalance":
+      // The amount is in the ledger entry. It is reported as not_checked, never as 0.
+      return changes([
+        { kind: "claim_claimable_balance", operationIndex: index, account: source, balanceId: body.claimClaimableBalanceOp.balanceId.toXDR("hex"), amount: "not_checked" },
+      ]);
+    case "liquidityPoolDeposit": {
+      const op = body.liquidityPoolDepositOp;
+      return changes([
+        {
+          kind: "liquidity_pool_deposit",
+          operationIndex: index,
+          account: source,
+          poolId: hex(op.liquidityPoolId.toBytes()),
+          maxAmountA: positive(op.maxAmountA),
+          maxAmountB: positive(op.maxAmountB),
+          minPrice: poolPrice(op.minPrice),
+          maxPrice: poolPrice(op.maxPrice),
+        },
+      ]);
+    }
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "claimClaimableBalance":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
     case "revokeSponsorship":
-    case "clawback":
-    case "clawbackClaimableBalance":
     case "setTrustLineFlags":
-    case "liquidityPoolDeposit":
     case "liquidityPoolWithdraw":
     case "invokeHostFunction":
     case "extendFootprintTtl":
@@ -300,6 +335,11 @@ function signerType(key: xdr.SignerKey): SignerType {
     default:
       return assertNever(key);
   }
+}
+
+function poolPrice(price: xdr.Price): PoolPrice {
+  if (price.n <= 0 || price.d <= 0) throw new InvalidOperation("non-positive price");
+  return { n: price.n, d: price.d };
 }
 
 function positive(amount: bigint): bigint {

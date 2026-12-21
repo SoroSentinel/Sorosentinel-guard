@@ -428,6 +428,20 @@ function accountEffectFields(e: AccountEffect): [string, string][] {
       return [["destination", e.destination]];
     case "merge":
       return [["destination", e.destination]];
+    case "claim_claimable_balance":
+    case "clawback_claimable_balance":
+      return [
+        ["balance_id", e.balanceId],
+        ["amount", e.amount],
+      ];
+    case "liquidity_pool_deposit":
+      return [
+        ["pool_id", e.poolId],
+        ["max_amount_a_stroops", e.maxAmountA.toString()],
+        ["max_amount_b_stroops", e.maxAmountB.toString()],
+        ["min_price", `${e.minPrice.n}/${e.minPrice.d}`],
+        ["max_price", `${e.maxPrice.n}/${e.maxPrice.d}`],
+      ];
     default:
       return assertNever(e);
   }

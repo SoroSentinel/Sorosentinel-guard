@@ -61,7 +61,37 @@ export type AccountEffect =
   | { kind: "home_domain"; operationIndex: number; account: string; bytesHex: string }
   | { kind: "inflation_destination"; operationIndex: number; account: string; destination: string }
   /** The account is removed and its entire native balance moves to `destination` (amount unknown without ledger data). */
-  | { kind: "merge"; operationIndex: number; account: string; destination: string };
+  | { kind: "merge"; operationIndex: number; account: string; destination: string }
+  /**
+   * The source claims a claimable balance. Its asset and amount live in the
+   * ledger entry, not in the transaction, so they are `not_checked` here (never 0).
+   * `balanceId` is the 36-byte ClaimableBalanceID as hex.
+   */
+  | { kind: "claim_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" }
+  /** The issuer (`account`) revokes a claimable balance. `balanceId` as above; the amount is not in the transaction. */
+  | { kind: "clawback_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" }
+  /**
+   * Deposit into a liquidity pool: up to `maxAmountA` and `maxAmountB` (stroops)
+   * leave the source, and the pool's price must stay within [`minPrice`, `maxPrice`].
+   * The pool's assets are in the ledger entry, not the transaction, so they are
+   * only named by `poolId` (32-byte hex).
+   */
+  | {
+      kind: "liquidity_pool_deposit";
+      operationIndex: number;
+      account: string;
+      poolId: string;
+      maxAmountA: bigint;
+      maxAmountB: bigint;
+      minPrice: PoolPrice;
+      maxPrice: PoolPrice;
+    };
+
+/** A price as the exact fraction the operation carries (both positive). */
+export interface PoolPrice {
+  n: number;
+  d: number;
+}
 
 export interface EffectsResult {
   /** Aggregated per (account, asset), worst case first. */
