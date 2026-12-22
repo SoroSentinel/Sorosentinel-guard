@@ -2,7 +2,7 @@ import { NETWORKS, T, type NetworkChoice } from "@sorosentinel/guard-extension";
 import { node, renderFailure, renderResult } from "@sorosentinel/guard-extension/render";
 
 import { EXAMPLES, exampleById, type ExampleGroup } from "./examples.ts";
-import { decodeShare, detectSecretKey, encodeShare, runPlayground } from "./run.ts";
+import { decodeShare, detectSecretKey, encodeShare, runPlayground, type TechnicalDetails } from "./run.ts";
 import { PLAYGROUND_SNAPSHOT, isConfigured } from "./snapshot-config.ts";
 import { P } from "./strings.ts";
 
@@ -31,6 +31,9 @@ const ui = {
   snapshot: byId<HTMLInputElement>("snapshot"),
   snapshotLabel: byId("snapshot-label"),
   snapshotHelp: byId("snapshot-help"),
+  authEntry: byId<HTMLInputElement>("auth-entry"),
+  authEntryLabel: byId("auth-entry-label"),
+  authEntryHelp: byId("auth-entry-help"),
   bookSummary: byId("book-summary"),
   bookHelp: byId("book-help"),
   book: byId<HTMLTextAreaElement>("book"),
@@ -59,6 +62,9 @@ function applyText(): void {
   const snapshotReady = isConfigured(PLAYGROUND_SNAPSHOT);
   ui.snapshot.disabled = !snapshotReady;
   ui.snapshotHelp.textContent = snapshotReady ? P.snapshotToggleHelp : P.snapshotUnavailable;
+  ui.authEntryLabel.textContent = P.authEntryToggle;
+  ui.authEntryHelp.textContent = P.authEntryHelp;
+  ui.result.setAttribute("aria-label", P.resultLabel);
   ui.bookSummary.textContent = P.bookSummary;
   ui.bookHelp.textContent = P.bookHelp;
   ui.book.placeholder = P.bookPlaceholder;
@@ -81,6 +87,23 @@ function applyText(): void {
 function showIdle(): void {
   ui.result.replaceChildren(node("p", P.emptyResult, "note"));
   ui.result.dataset["status"] = "idle";
+}
+
+/**
+ * The collapsed "raw technical details" panel: a native `<details>`, so it opens
+ * with Enter or Space and needs no script. Every value goes in with `textContent`.
+ */
+function renderTechnicalDetails(into: HTMLElement, details: TechnicalDetails): void {
+  const box = node("details", undefined, "technical-details");
+  box.append(node("summary", details.summary));
+  const list = node("dl", undefined, "technical-list");
+  for (const row of details.rows) {
+    const pair = node("div", undefined, "pair");
+    pair.append(node("dt", row.label), node("dd", row.value));
+    list.append(pair);
+  }
+  box.append(list);
+  into.append(box);
 }
 
 function buildExamples(): void {
@@ -131,14 +154,17 @@ async function check(): Promise<void> {
       bookText: ui.book.value,
       now: new Date(),
       useSnapshot: ui.snapshot.checked,
+      authEntry: ui.authEntry.checked,
     });
     if (ticket !== running) return;
+    ui.status.textContent = outcome.announcement;
     if (outcome.kind === "failure") {
       renderFailure(ui.result, outcome.view);
       ui.result.dataset["status"] = "failure";
       clearHash();
     } else {
       renderResult(ui.result, outcome.view);
+      if (outcome.technical !== null) renderTechnicalDetails(ui.result, outcome.technical);
       // Offline, a result with findings is still `partial`; colour by what was found.
       ui.result.dataset["status"] = outcome.view.findings.length > 0 || (outcome.view.book?.lookalikes ?? 0) > 0 ? "findings" : outcome.view.status;
       const hash = encodeShare(ui.input.value, network);
@@ -154,11 +180,11 @@ async function check(): Promise<void> {
     if (ticket !== running) return;
     ui.result.replaceChildren(node("div", P.unexpected, "banner"));
     ui.result.dataset["status"] = "failure";
+    ui.status.textContent = P.announce.failure;
     clearHash();
   } finally {
     if (ticket === running) {
       ui.check.disabled = false;
-      ui.status.textContent = "";
       ui.result.focus({ preventScroll: true });
       if (window.matchMedia("(max-width: 900px)").matches) ui.result.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -190,6 +216,7 @@ ui.input.addEventListener("input", () => {
   clearHash();
   renderFailure(ui.result, warning);
   ui.result.dataset["status"] = "failure";
+  ui.status.textContent = P.announce.failure;
   ui.share.hidden = true;
 });
 ui.input.addEventListener("keydown", (event) => {

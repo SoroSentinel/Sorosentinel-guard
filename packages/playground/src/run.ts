@@ -1,4 +1,4 @@
-import { classify, containsSecretSeed } from "@sorosentinel/cli";
+import { classify, containsSecretSeed, type CheckRun } from "@sorosentinel/cli";
 import {
   NETWORKS,
   failureView,
@@ -22,9 +22,28 @@ import { PLAYGROUND_SNAPSHOT, isConfigured, pinsFor, type PlaygroundSnapshot } f
  * is the signed snapshot download that Guard verifies before use.
  */
 
+export interface TechnicalRow {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** The collapsible "raw technical details" panel: plain label and value rows, no markup. */
+export interface TechnicalDetails {
+  readonly summary: string;
+  readonly rows: readonly TechnicalRow[];
+}
+
 export type PlaygroundOutcome =
-  | { readonly kind: "result"; readonly view: ResultView; readonly shareable: boolean }
-  | { readonly kind: "failure"; readonly view: FailureView; readonly shareable: false };
+  | {
+      readonly kind: "result";
+      readonly view: ResultView;
+      readonly shareable: boolean;
+      /** Null for an authorization entry, which has no hash, sequence, fee or operations. */
+      readonly technical: TechnicalDetails | null;
+      /** One short sentence for the status region; the full result is read by moving focus to it. */
+      readonly announcement: string;
+    }
+  | { readonly kind: "failure"; readonly view: FailureView; readonly shareable: false; readonly announcement: string };
 
 export interface PlaygroundRequest {
   readonly text: string;
@@ -33,6 +52,8 @@ export interface PlaygroundRequest {
   readonly now: Date;
   /** The "Use Intel's signed snapshot" toggle; ignored unless a pin is configured. */
   readonly useSnapshot?: boolean;
+  /** The "read as an authorization entry" toggle. Off, an entry is still recognised automatically. */
+  readonly authEntry?: boolean;
 }
 
 export interface PlaygroundDeps {
@@ -60,7 +81,7 @@ export function detectSecretKey(text: string): FailureView | null {
 export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps = {}): Promise<PlaygroundOutcome> {
   const secretWarning = detectSecretKey(req.text);
   if (secretWarning !== null) {
-    return { kind: "failure", view: secretWarning, shareable: false };
+    return { kind: "failure", view: secretWarning, shareable: false, announcement: P.announce.failure };
   }
   const config = deps.config === undefined ? PLAYGROUND_SNAPSHOT : deps.config;
   const active = req.useSnapshot === true && isConfigured(config) ? config : null;
@@ -71,16 +92,70 @@ export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps
   };
   const book = req.bookText.trim() === "" ? null : parseBookText(req.bookText);
   const outcome = await inspect(
-    { text: req.text, settings, pins: active === null ? {} : pinsFor(active), book, now: req.now },
+    {
+      text: req.text,
+      settings,
+      pins: active === null ? {} : pinsFor(active),
+      book,
+      now: req.now,
+      ...(req.authEntry === true ? { expect: "auth_entry" as const } : {}),
+    },
     active === null
       ? { fetch: NO_NETWORK, online: false, permitted: false }
       : { fetch: deps.fetch ?? globalThis.fetch, online: true, permitted: true },
   );
   if (outcome.failure !== null || outcome.view === null) {
     const failure = outcome.failure ?? { code: "unexpected", message: "", note: null };
-    return { kind: "failure", view: failureView(failure), shareable: false };
+    return { kind: "failure", view: failureView(failure), shareable: false, announcement: P.announce.failure };
   }
-  return { kind: "result", view: forPlayground(outcome.view, book !== null), shareable: isShareable(req.text) };
+  const view = forPlayground(outcome.view, book !== null);
+  return {
+    kind: "result",
+    view,
+    shareable: isShareable(req.text),
+    technical: buildTechnicalDetails(outcome.run, view),
+    announcement: announceResult(view),
+  };
+}
+
+function fill(template: string, values: Readonly<Record<string, string>>): string {
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+}
+
+/**
+ * The sentence the status region speaks when a check ends: the status label the
+ * result itself shows, and the counts, never a judgement of its own.
+ */
+export function announceResult(view: ResultView): string {
+  const values = { status: view.statusLabel, findings: String(view.findings.length), operations: String(view.operations) };
+  return fill(view.kind === "transaction" ? P.announce.transaction : P.announce.authEntry, values);
+}
+
+const stroops = (amount: string): string => `${amount} ${P.technicalDetails.stroops}`;
+
+/**
+ * The values a developer or auditor checks against what a wallet shows, kept
+ * apart from the plain-language summary. The transaction hash and the operation
+ * count are always listed (AGENTS.md §7c); when the input did not decode they say
+ * so instead of being left out, so an empty row can never read as zero. Fees are
+ * integer stroops, never converted.
+ */
+export function buildTechnicalDetails(run: CheckRun | null, view: ResultView): TechnicalDetails | null {
+  if (view.kind !== "transaction") return null;
+  const D = P.technicalDetails;
+  const tx = run?.tx ?? null;
+  const unavailable = D.notAvailable;
+  const rows: TechnicalRow[] = [{ label: D.txHash, value: view.txHash ?? unavailable }];
+  if (tx?.innerTxHash !== undefined) rows.push({ label: D.innerTxHash, value: tx.innerTxHash });
+  rows.push({ label: D.envelope, value: tx === null ? unavailable : D.envelopeTypes[tx.envelope] });
+  rows.push({ label: D.sequence, value: tx === null ? unavailable : tx.sequence });
+  if (tx?.feeBumpFee !== undefined) rows.push({ label: D.outerFee, value: stroops(tx.feeBumpFee) });
+  rows.push({
+    label: tx?.feeBumpFee === undefined ? D.fee : D.innerFee,
+    value: tx === null ? unavailable : stroops(tx.fee),
+  });
+  rows.push({ label: D.operations, value: tx === null ? unavailable : String(view.operations) });
+  return { summary: D.summary, rows };
 }
 
 /**

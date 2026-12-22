@@ -27,6 +27,40 @@ extension's renderer.
 | says "safe" | Every string goes through Intel's blocklist and the "safe" lint, as the CLI and extension catalogs do. Without a snapshot the best status is `partial`, with counterparty checks listed under Not checked. |
 | treats an empty result as a pass | Empty input, a cut-off paste, an address instead of an envelope and a secret key each get their own message. A test runs every example and checks that it shows a visible state. |
 
+## Raw technical details
+
+Under every transaction result is a collapsed **Raw technical details** panel,
+a native `<details>` element, so it opens with Enter or Space and needs no
+script. It lists what a developer or auditor compares against a wallet prompt:
+the transaction hash (for a fee bump, the outer hash first and the inner hash
+after it), the envelope type, the sequence number, the fee in integer stroops
+(the outer and inner fee for a fee bump) and the operation count. The hash and
+the operation count are always listed; when the input did not decode, they read
+"Not available" rather than a blank or a zero. An authorization entry has none
+of these values, so it gets no panel. The rows come from `buildTechnicalDetails`
+in `src/run.ts`, and every value is written with `textContent`.
+
+## Authorization entries
+
+The page recognises a base64 `SorobanAuthorizationEntry` automatically and shows
+its signer, nonce, expiry, delegates and call tree. The **Read the input as a
+Soroban authorization entry** checkbox forces that reading: input that does not
+decode as an entry is reported as `unanalyzable`, not tried as a transaction,
+and a transaction envelope pasted with the box ticked is `unanalyzable` as well.
+Both settings go through `runCheck`'s `expect` option, so the page, the CLI and
+the extension decide the same way.
+
+## Keyboard and screen readers
+
+When a check ends, the status line next to **Check** (`role="status"`, polite)
+says in one sentence what finished, the status label the result shows, and the
+finding and operation counts, for example "Check finished. Status: Partial.
+Findings: 1. Operations: 50." Focus then moves to the result, a labelled region,
+so a keyboard or screen-reader user lands on it after pressing **Check** or
+choosing an example. The status line is the page's only live region, so the
+result is not read twice. Every control, including the checkboxes, the details
+summary and the result region, has a 2px focus ring in light and dark mode.
+
 ## Signed snapshot (opt-in)
 
 The page has a **Use Intel's signed snapshot** checkbox, off by default. When it
@@ -85,7 +119,11 @@ python3 packages/playground/scripts/record-demo.py packages/playground/dist     
 
 `browser-check.py` serves `dist/`, clicks every example in light mode, dark mode
 and at a 390 px phone width, and fails on any console error or any request
-beyond the page's own files.
+beyond the page's own files. In both colour schemes it also checks the live
+status region and where focus lands, that every Tab stop has a visible focus
+ring, the technical-details panel (collapsed, keyboard-openable, and the values
+it shows), and the authorization-entry toggle against the repository's own
+fixtures.
 
 `.github/workflows/playground-pages.yml` builds the page on every push to
 `main` and publishes `dist/` to GitHub Pages. A maintainer has to set Settings →

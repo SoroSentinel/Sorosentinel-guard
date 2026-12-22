@@ -36,13 +36,18 @@
             <select id="network"></select>
           </div>
           <button id="check" type="button" class="primary"></button>
-          <span id="status" class="note" role="status" aria-live="polite"></span>
+          <span id="status" class="note" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <label class="snapshot">
           <input id="snapshot" type="checkbox" aria-describedby="snapshot-help" />
           <span id="snapshot-label"></span>
         </label>
         <p id="snapshot-help" class="note"></p>
+        <label class="snapshot">
+          <input id="auth-entry" type="checkbox" aria-describedby="auth-entry-help" />
+          <span id="auth-entry-label"></span>
+        </label>
+        <p id="auth-entry-help" class="note"></p>
         <details class="book">
           <summary id="book-summary"></summary>
           <p id="book-help" class="note"></p>
@@ -53,8 +58,9 @@
         <div id="examples"></div>
       </section>
 
-      <section class="result-col" aria-live="polite">
-        <div id="result" tabindex="-1"></div>
+      <section class="result-col">
+        <!-- Focus moves here when a check ends; the short announcement is spoken by #status. -->
+        <div id="result" role="region" tabindex="-1"></div>
         <p id="share" class="note share" hidden></p>
         <div class="terminal-box">
           <h2 id="terminal-heading"></h2>

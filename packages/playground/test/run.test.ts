@@ -1,9 +1,12 @@
+import { readFileSync, readdirSync } from "node:fs";
+
 import { Keypair } from "@stellar/stellar-sdk/base";
 import { snapshotPayload, type Snapshot } from "@sorosentinel/guard-core";
 import { describe, expect, it } from "vitest";
 
 import { EXAMPLES, LOOKALIKE_OF_DESTINATION, PAYMENT_DESTINATION, exampleById } from "../src/examples.ts";
-import { decodeShare, detectSecretKey, encodeShare, runPlayground } from "../src/run.ts";
+import { announceResult, decodeShare, detectSecretKey, encodeShare, runPlayground } from "../src/run.ts";
+import { P } from "../src/strings.ts";
 import type { PlaygroundSnapshot } from "../src/snapshot-config.ts";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
@@ -269,3 +272,196 @@ describe("share links", () => {
     expect(decodeShare(`#tx=${encodeURIComponent(text)}&network=mainnet-ish`)?.network).toBe("input");
   });
 });
+
+describe("raw technical details (#236)", () => {
+  const HEX64 = /^[0-9a-f]{64}$/;
+  const valueOf = (rows: readonly { label: string; value: string }[], label: string) => rows.find((r) => r.label === label)?.value;
+
+  async function details(id: string) {
+    const out = await run(example(id).text());
+    if (out.kind !== "result" || out.technical === null) throw new Error(`no technical details for ${id}`);
+    return { view: out.view, technical: out.technical };
+  }
+
+  it("always lists the transaction hash and the operation count", async () => {
+    const { view, technical } = await details("payment");
+
+    expect(valueOf(technical.rows, P.technicalDetails.txHash)).toBe(view.txHash);
+    expect(valueOf(technical.rows, P.technicalDetails.txHash)).toMatch(HEX64);
+    expect(valueOf(technical.rows, P.technicalDetails.operations)).toBe("1");
+    expect(technical.summary).toBe(P.technicalDetails.summary);
+  });
+
+  it("counts every operation, including the 50th that the summary is about", async () => {
+    const { technical } = await details("buried");
+
+    expect(valueOf(technical.rows, P.technicalDetails.operations)).toBe("50");
+  });
+
+  it("shows the sequence number and the fee as integers, the fee in stroops", async () => {
+    const { technical } = await details("payment");
+
+    expect(valueOf(technical.rows, P.technicalDetails.sequence)).toMatch(/^\d+$/);
+    expect(valueOf(technical.rows, P.technicalDetails.fee)).toMatch(new RegExp(`^\\d+ ${P.technicalDetails.stroops}$`));
+  });
+
+  it("a fee bump shows the outer hash, the inner hash, and both fees", async () => {
+    const { view, technical } = await details("feeBump");
+    const inner = valueOf(technical.rows, P.technicalDetails.innerTxHash);
+
+    expect(valueOf(technical.rows, P.technicalDetails.txHash)).toBe(view.txHash);
+    expect(inner).toMatch(HEX64);
+    expect(inner).not.toBe(view.txHash);
+    expect(valueOf(technical.rows, P.technicalDetails.envelope)).toBe(P.technicalDetails.envelopeTypes.fee_bump);
+    expect(valueOf(technical.rows, P.technicalDetails.outerFee)).toMatch(/ stroops$/);
+    expect(valueOf(technical.rows, P.technicalDetails.innerFee)).toMatch(/ stroops$/);
+    expect(valueOf(technical.rows, P.technicalDetails.fee)).toBeUndefined();
+  });
+
+  it("an input that did not decode says so instead of showing zero", async () => {
+    const { technical } = await details("truncated");
+
+    for (const label of [P.technicalDetails.txHash, P.technicalDetails.sequence, P.technicalDetails.fee, P.technicalDetails.operations]) {
+      expect(valueOf(technical.rows, label), label).toBe(P.technicalDetails.notAvailable);
+    }
+  });
+
+  it("is absent for an authorization entry, which has no hash, sequence, fee or operations", async () => {
+    const out = await run(authEntryFixture("benign/credential_address").xdr);
+
+    expect(out.kind).toBe("result");
+    if (out.kind === "result") expect(out.technical).toBeNull();
+  });
+
+  it("holds no control or bidirectional characters, whatever the input", async () => {
+    for (const ex of EXAMPLES) {
+      const out = await run(ex.text(), ex.book ?? "");
+      if (out.kind !== "result" || out.technical === null) continue;
+      for (const row of out.technical.rows) expect(`${row.label}${row.value}`, `${ex.id}: ${row.label}`).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
+    }
+  });
+});
+
+describe("status announcements (#234)", () => {
+  it.each(EXAMPLES.map((e) => [e.id, e] as const))("%s announces one short sentence per check", async (_id, ex) => {
+    const out = await run(ex.text(), ex.book ?? "");
+
+    expect(out.announcement.length).toBeGreaterThan(0);
+    expect(out.announcement.length).toBeLessThan(160);
+    expect(out.announcement).not.toMatch(/\bsafe\b/i);
+    expect(out.announcement).not.toMatch(/[{}]/);
+  });
+
+  it("names the status the result shows, and the counts", async () => {
+    const out = await run(example("buried").text());
+    if (out.kind !== "result") throw new Error("expected a result");
+
+    expect(out.announcement).toContain(out.view.statusLabel);
+    expect(out.announcement).toContain(`Findings: ${out.view.findings.length}`);
+    expect(out.announcement).toContain("Operations: 50");
+    expect(announceResult(out.view)).toBe(out.announcement);
+  });
+
+  it("an input that could not be checked announces that, not a status", async () => {
+    const out = await run(example("address").text());
+
+    expect(out.kind).toBe("failure");
+    expect(out.announcement).toBe(P.announce.failure);
+  });
+
+  it("a refused secret key announces the same, and never repeats the key", async () => {
+    const out = await run(example("secret").text());
+
+    expect(out.kind).toBe("failure");
+    expect(out.announcement).toBe(P.announce.failure);
+    expect(out.announcement).not.toContain(example("secret").text());
+  });
+});
+
+describe("authorization entry mode (#237)", () => {
+  const choice = (passphrase: string) =>
+    passphrase === "Public Global Stellar Network ; September 2015" ? "public" : passphrase === "Test SDF Network ; September 2015" ? "testnet" : "input";
+
+  it("accepts a benign entry, found automatically, with its signer, nonce and expiry", async () => {
+    const f = authEntryFixture("benign/credential_address");
+    const out = await runPlayground({ text: f.xdr, network: choice(f.network_passphrase), bookText: "", now: NOW });
+
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    expect(out.view.kind).toBe("auth_entry");
+    expect(out.view.status).not.toBe("unanalyzable");
+    expect(out.view.status).not.toBe("no_issues_found");
+    expect(out.view.findings).toEqual([]);
+    expect(out.view.authEntry).toMatchObject({ credential: "sorobanCredentialsAddress", nonce: "7" });
+  });
+
+  it("gives the same result when the toggle is on", async () => {
+    const f = authEntryFixture("benign/credential_address");
+    const request = { text: f.xdr, network: choice(f.network_passphrase), bookText: "", now: NOW } as const;
+    const auto = await runPlayground(request);
+    const forced = await runPlayground({ ...request, authEntry: true });
+
+    expect(forced.kind).toBe("result");
+    if (auto.kind === "result" && forced.kind === "result") expect(forced.view).toEqual(auto.view);
+  });
+
+  it("every benign fixture is read as an entry with the toggle on, none as a transaction", async () => {
+    for (const name of readdirSync(new URL("../../../fixtures/auth_entry/benign/", import.meta.url))) {
+      const f = authEntryFixture(`benign/${name.replace(/\.json$/, "")}`);
+      const out = await runPlayground({ text: f.xdr, network: choice(f.network_passphrase), bookText: "", now: NOW, authEntry: true });
+
+      expect(out.kind, name).toBe("result");
+      if (out.kind === "result") expect(out.view.kind, name).toBe("auth_entry");
+    }
+  });
+
+  it("a truncated entry is unanalyzable, read as an entry, with the toggle on", async () => {
+    const f = authEntryFixture("hostile/truncated_xdr");
+    const out = await runPlayground({ text: f.xdr, network: choice(f.network_passphrase), bookText: "", now: NOW, authEntry: true });
+
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    expect(out.view.kind).toBe("auth_entry");
+    expect(out.view.status).toBe("unanalyzable");
+  });
+
+  it("no hostile fixture ever comes back clean, with the toggle on or off", async () => {
+    for (const name of readdirSync(new URL("../../../fixtures/auth_entry/hostile/", import.meta.url))) {
+      const f = authEntryFixture(`hostile/${name.replace(/\.json$/, "")}`);
+      for (const authEntry of [false, true]) {
+        const out = await runPlayground({ text: f.xdr, network: choice(f.network_passphrase), bookText: "", now: NOW, authEntry });
+
+        if (out.kind === "result") expect(["unanalyzable", "partial", "findings_present"], `${name} authEntry=${authEntry}`).toContain(out.view.status);
+        else expect(out.view.message.length, name).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("a transaction envelope read as an authorization entry is unanalyzable, not analysed as a transaction", async () => {
+    const out = await runPlayground({ text: example("payment").text(), network: "input", bookText: "", now: NOW, authEntry: true });
+
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    expect(out.view.kind).toBe("auth_entry");
+    expect(out.view.status).toBe("unanalyzable");
+    expect(out.technical).toBeNull();
+  });
+
+  it("the toggle does not make an empty or secret-key input pass", async () => {
+    for (const text of ["", example("secret").text()]) {
+      const out = await runPlayground({ text, network: "input", bookText: "", now: NOW, authEntry: true });
+
+      expect(out.kind).toBe("failure");
+    }
+  });
+});
+
+interface AuthEntryFixture {
+  readonly xdr: string;
+  readonly network_passphrase: string;
+}
+
+function authEntryFixture(path: string): AuthEntryFixture {
+  const file = new URL(`../../../fixtures/auth_entry/${path}.json`, import.meta.url);
+  return JSON.parse(readFileSync(file, "utf8")) as AuthEntryFixture;
+}

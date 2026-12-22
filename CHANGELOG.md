@@ -4,6 +4,9 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Playground: after a check, the status line announces the result in one sentence (`role="status"`, polite) and focus moves to the labelled result region. The result is no longer a second live region, so it is not read twice. Every control, including checkboxes and the result region, has a visible focus ring in light and dark mode. (#234)
+- Playground: a collapsed **Raw technical details** panel (`<details>`) under each transaction result lists the transaction hash, the inner hash of a fee bump, the envelope type, the sequence number, the fee in stroops and the operation count. A transaction that did not decode shows "Not available" instead of zeros. (#236)
+- Playground: a checkbox reads the input only as a Soroban authorization entry, so input that does not decode as one is `unanalyzable`; entries are still recognised without it. `inspect()` in the extension takes an optional `expect` for this, with the default unchanged. (#237)
 - Fixed: on screens narrower than 900px the playground was wider than the screen (879px at a 390px phone width), because the one-column layout could not shrink below the long install command in the terminal box. That line now scrolls inside its own box.
 
 ## [0.2.0] - 2026-12-03
