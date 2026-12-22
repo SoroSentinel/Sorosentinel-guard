@@ -56,9 +56,9 @@ with sync_playwright() as p:
             page.on("request", lambda r: requests.append(r.url))
         pg.goto(url); pg.wait_for_selector("button[data-example]")
         ok(pg.locator("#heading").inner_text().startswith("Check a Stellar"), f"[{scheme}] heading rendered")
-        n = pg.locator("button[data-example]").count(); ok(n == 12, f"[{scheme}] {n} example buttons")
+        n = pg.locator("button[data-example]").count(); ok(n == 14, f"[{scheme}] {n} example buttons")
         if scheme == "light": pg.screenshot(path=f"{out}/01-idle.png", full_page=True)
-        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None),("feeBump",None)]:
+        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None),("feeBump",None),("noMemo",None),("unknownNetwork","G-NETWORK-UNKNOWN")]:
             pg.click(f"button[data-example={ex}]")
             pg.wait_for_function(RESULT_READY)
             st = pg.locator("#result").get_attribute("data-status"); txt = pg.locator("#result").inner_text()

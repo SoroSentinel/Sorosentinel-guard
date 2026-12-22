@@ -79,6 +79,14 @@ export const EXAMPLE_TEXT = {
     label: "Fee paid by another account",
     detail: "A fee bump: an outer account pays the fee for a transaction that another account built. Effects are listed per account, so the fee payer appears next to the sender and the receiver.",
   },
+  noMemo: {
+    label: "Payment without a memo",
+    detail: "A payment with no memo to an account that may require one (SEP-29). This page makes no RPC call, so the destination is not read and the memo requirement is listed as not checked.",
+  },
+  unknownNetwork: {
+    label: "Unknown network",
+    detail: "Signed for a network passphrase that Intel does not cover. The result stays partial and says the network is unknown, rather than judging the transaction.",
+  },
   lookalike: {
     label: "Lookalike address",
     detail: "Your address book holds a saved address; the payment goes to a different one with the same first and last characters.",

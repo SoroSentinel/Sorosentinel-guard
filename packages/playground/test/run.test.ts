@@ -58,6 +58,36 @@ describe("examples show what they claim", () => {
     expect(out.view.txHash).toBe("0cbdf0dc6ac1b06c17b28690ab446b5405a077a8e4c88da4f224ff843bc505ee");
   });
 
+  it("the missing-memo example says the memo requirement was not checked, never that it passed", async () => {
+    const out = await run(example("noMemo").text());
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    // The page makes no RPC call, so the destination's data entries are never read.
+    expect(out.view.findings.map((f) => f.code)).not.toContain("G-MEMO-REQUIRED");
+    const memo = out.view.notChecked.find((n) => n.code === "NC-MEMO-REQUIRED");
+    expect(memo?.hint).toContain("--rpc");
+    expect(out.view.status).toBe("partial");
+    // The payment itself is still analysed: the sender pays and the destination receives.
+    expect(out.view.effects.length).toBe(2);
+  });
+
+  it("the unknown-network example fails loud: partial, G-NETWORK-UNKNOWN, network not covered", async () => {
+    const out = await run(example("unknownNetwork").text());
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    expect(out.view.status).toBe("partial");
+    expect(out.view.findings.map((f) => f.code)).toContain("G-NETWORK-UNKNOWN");
+    expect(out.view.notChecked.map((n) => n.code)).toContain("NC-NETWORK-COVERAGE");
+    expect(out.view.network).toBe("standalone");
+  });
+
+  it("an unknown network is never reported as a clean result, with or without its passphrase", async () => {
+    const bare = await run(JSON.parse(example("unknownNetwork").text()).xdr as string);
+    expect(bare.kind === "result" && bare.view.status).not.toBe("no_issues_found");
+    const withPassphrase = await run(example("unknownNetwork").text());
+    expect(withPassphrase.kind === "result" && withPassphrase.view.status).not.toBe("no_issues_found");
+  });
+
   it("a cut-off paste is unanalyzable, never a clean result", async () => {
     const out = await run(example("truncated").text());
     expect(out.kind === "result" && out.view.status).toBe("unanalyzable");
