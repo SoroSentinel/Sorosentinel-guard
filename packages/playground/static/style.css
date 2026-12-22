@@ -135,6 +135,8 @@ textarea:focus-visible,
 select:focus-visible,
 button:focus-visible,
 input:focus-visible,
+/* The install command scrolls, so browsers make it keyboard-focusable. */
+code:focus-visible,
 summary:focus-visible,
 a:focus-visible,
 #result:focus-visible {

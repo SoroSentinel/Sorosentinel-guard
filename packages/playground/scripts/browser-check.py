@@ -38,8 +38,10 @@ def check_narrow(page, scheme, expected_count):
         width, scroll = page.evaluate("[window.innerWidth, document.documentElement.scrollWidth]")
         ok(width == 320 and scroll <= width, f"{label}: scrollWidth={scroll}, innerWidth={width}")
         visible = page.locator("#result").evaluate("""result => {
+            // Text inside a collapsed <details> is hidden on purpose; check_details covers it open.
             const text = [...result.querySelectorAll('*')].filter(el =>
-                [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.data.trim()));
+                [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.data.trim())
+                && (el.tagName === 'SUMMARY' || !el.closest('details:not([open])')));
             return text.length > 0 && text.every(el => {
                 const panel = el.closest('.banner, #result');
                 const color = getComputedStyle(el).color;
