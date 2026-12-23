@@ -83,6 +83,23 @@ describe("examples show what they claim", () => {
     expect(out.view.txHash).toBe("0cbdf0dc6ac1b06c17b28690ab446b5405a077a8e4c88da4f224ff843bc505ee");
   });
 
+  it("the unknown-network example fails loud: partial, G-NETWORK-UNKNOWN, network not covered", async () => {
+    const out = await run(example("unknownNetwork").text());
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    expect(out.view.status).toBe("partial");
+    expect(out.view.findings.map((f) => f.code)).toContain("G-NETWORK-UNKNOWN");
+    expect(out.view.notChecked.map((n) => n.code)).toContain("NC-NETWORK-COVERAGE");
+    expect(out.view.network).toBe("standalone");
+  });
+
+  it("an unknown network is never reported as a clean result, with or without its passphrase", async () => {
+    const bare = await run(JSON.parse(example("unknownNetwork").text()).xdr as string);
+    expect(bare.kind === "result" && bare.view.status).not.toBe("no_issues_found");
+    const withPassphrase = await run(example("unknownNetwork").text());
+    expect(withPassphrase.kind === "result" && withPassphrase.view.status).not.toBe("no_issues_found");
+  });
+
   it("a cut-off paste is unanalyzable, never a clean result", async () => {
     const out = await run(example("truncated").text());
     expect(out.kind === "result" && out.view.status).toBe("unanalyzable");

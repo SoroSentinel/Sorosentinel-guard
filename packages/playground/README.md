@@ -4,13 +4,13 @@
 
 One page where anyone can check a Stellar transaction without installing
 anything. Paste a base64 envelope, a `web+stellar:tx` link or JSON with an
-`xdr` field, or pick an example. The thirteen examples are the repository's own
+`xdr` field, or pick an example. The fourteen examples are the repository's own
 test fixtures:
 
 | Group | Examples |
 |---|---|
 | Everyday transactions | a plain XLM payment, closing an account, a `web+stellar` link |
-| Transactions built to mislead | a signer change after 49 small payments, an operation that spends another account, a lookalike address against an address book, a hash(x) signer, no expiry, a payment with no memo, a fee bump whose fee another account pays |
+| Transactions built to mislead | a signer change after 49 small payments, an operation that spends another account, a lookalike address against an address book, a hash(x) signer, no expiry, a payment with no memo, a fee bump whose fee another account pays, a network passphrase Intel does not cover |
 | Input mistakes | a cut-off paste, a secret key (a fresh random one), an address where a transaction belongs |
 
 It runs the same analysis as the CLI and the [extension](../extension/README.md)
