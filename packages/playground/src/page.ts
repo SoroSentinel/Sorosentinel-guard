@@ -2,7 +2,7 @@ import { NETWORKS, T, type NetworkChoice } from "@sorosentinel/guard-extension";
 import { node, renderFailure, renderResult } from "@sorosentinel/guard-extension/render";
 
 import { EXAMPLES, exampleById, type ExampleGroup } from "./examples.ts";
-import { decodeShare, detectSecretKey, encodeShare, runPlayground, type TechnicalDetailsView } from "./run.ts";
+import { decodeShare, describeSnapshot, detectSecretKey, encodeShare, runPlayground, type TechnicalDetailsView } from "./run.ts";
 import { PLAYGROUND_SNAPSHOT, isConfigured } from "./snapshot-config.ts";
 import { P } from "./strings.ts";
 
@@ -31,6 +31,7 @@ const ui = {
   snapshot: byId<HTMLInputElement>("snapshot"),
   snapshotLabel: byId("snapshot-label"),
   snapshotHelp: byId("snapshot-help"),
+  snapshotState: byId("snapshot-state"),
   bookSummary: byId("book-summary"),
   bookHelp: byId("book-help"),
   book: byId<HTMLTextAreaElement>("book"),
@@ -147,6 +148,7 @@ async function check(): Promise<void> {
   ui.check.disabled = true;
   ui.status.textContent = P.working;
   ui.share.hidden = true;
+  ui.snapshotState.hidden = true;
   const network = ui.network.value as NetworkChoice;
   try {
     const outcome = await runPlayground({
@@ -168,6 +170,12 @@ async function check(): Promise<void> {
       const attribution = ui.result.querySelector(".attribution");
       if (attribution !== null) ui.result.insertBefore(technicalPanel, attribution);
       else ui.result.append(technicalPanel);
+      // Only a check the user opted into names a snapshot state; the default page stays quiet.
+      if (ui.snapshot.checked) {
+        ui.snapshotState.textContent = describeSnapshot(outcome.snapshot);
+        ui.snapshotState.dataset["state"] = outcome.snapshot.state;
+        ui.snapshotState.hidden = false;
+      }
       // Offline, a result with findings is still `partial`; colour by what was found.
       ui.result.dataset["status"] = outcome.view.findings.length > 0 || (outcome.view.book?.lookalikes ?? 0) > 0 ? "findings" : outcome.view.status;
       const hash = encodeShare(ui.input.value, network);

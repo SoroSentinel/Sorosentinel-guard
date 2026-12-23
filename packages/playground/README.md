@@ -35,6 +35,20 @@ signature against a key pinned in the page, and only then uses it; a failed
 download, a tampered file or a key mismatch leaves the result `partial` with a
 banner, never a clean result.
 
+After each check made with the toggle on, one line under the checkbox says which
+of four states applies (`describeSnapshot` in `src/run.ts`; the text is in
+`src/strings.ts`):
+
+| State | When | What the line says |
+|---|---|---|
+| `off` | toggle off, or no usable pin | no snapshot is in use; counterparties were not looked up |
+| `verified` | Guard accepted the signature and freshness | the entry count and the file's `generated_at` time |
+| `stale` | validly signed but older than the maximum age | the snapshot was not used |
+| `error` | download failed, verification failed, or the file was unreadable | the snapshot was not used, with the reason |
+
+`verified` is reported only when Guard itself said so; anything the page cannot
+read becomes `error`, never a quiet `off`.
+
 The toggle stays disabled until `src/snapshot-config.ts` holds a pin. That
 needs two things first: Intel publishing its snapshot signing key, and a copy of
 the snapshot on a host that sends `Access-Control-Allow-Origin` (GitHub release

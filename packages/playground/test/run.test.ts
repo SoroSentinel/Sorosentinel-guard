@@ -5,8 +5,9 @@ import { snapshotPayload, type Snapshot } from "@sorosentinel/guard-core";
 import { describe, expect, it } from "vitest";
 
 import { EXAMPLES, LOOKALIKE_OF_DESTINATION, PAYMENT_DESTINATION, exampleById } from "../src/examples.ts";
-import { buildTechnicalDetails, decodeShare, detectSecretKey, encodeShare, runPlayground, type PlaygroundOutcome } from "../src/run.ts";
-import type { PlaygroundSnapshot } from "../src/snapshot-config.ts";
+import { buildTechnicalDetails, decodeShare, describeSnapshot, detectSecretKey, encodeShare, runPlayground, snapshotUi, type PlaygroundOutcome, type SnapshotUi } from "../src/run.ts";
+import { PLAYGROUND_SNAPSHOT, isConfigured, type PlaygroundSnapshot } from "../src/snapshot-config.ts";
+import { P } from "../src/strings.ts";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
 const run = (text: string, bookText = "") => runPlayground({ text, network: "input", bookText, now: NOW });
@@ -285,6 +286,140 @@ describe("signed snapshot toggle", () => {
     if (out.kind !== "result") return;
     expect(out.view.banners.map((b) => b.kind)).toContain("snapshot_rejected");
     expect(out.view.snapshotLabel).not.toBe("verified");
+  });
+});
+
+describe("snapshot UI states (off, verified, stale, error)", () => {
+  const ENTRIES = ["00000000000000000000000000000001", "00000000000000000000000000000002", "ffffffffffffffffffffffffffffffff"];
+  let calls: string[] = [];
+  const serve = (body: string | (() => Promise<Response>)) =>
+    ((input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return typeof body === "string" ? Promise.resolve(new Response(body, { status: 200 })) : body();
+    }) as unknown as typeof fetch;
+  const check = (useSnapshot: boolean, config: PlaygroundSnapshot | null, fetchImpl: typeof fetch) =>
+    runPlayground({ text: example("payment").text(), network: "input", bookText: "", now: NOW, useSnapshot }, { fetch: fetchImpl, config });
+  const stateOf = async (useSnapshot: boolean, config: PlaygroundSnapshot | null, fetchImpl: typeof fetch): Promise<SnapshotUi> => {
+    const out = await check(useSnapshot, config, fetchImpl);
+    if (out.kind !== "result") throw new Error("expected a result");
+    return out.snapshot;
+  };
+
+  it("ships unconfigured, so the real page can only ever be off", async () => {
+    expect(PLAYGROUND_SNAPSHOT).toBeNull();
+    expect(isConfigured(PLAYGROUND_SNAPSHOT)).toBe(false);
+    // The default deps (no config override) with the toggle on: still no request, still off.
+    const realFetch = globalThis.fetch;
+    let touched = 0;
+    globalThis.fetch = (() => {
+      touched++;
+      return Promise.reject(new Error("no network"));
+    }) as typeof fetch;
+    try {
+      const out = await runPlayground({ text: example("payment").text(), network: "input", bookText: "", now: NOW, useSnapshot: true });
+      expect(touched).toBe(0);
+      expect(out.kind === "result" && out.snapshot).toEqual({ state: "off" });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("off: the toggle is off, nothing is requested, and the line says nothing was looked up", async () => {
+    calls = [];
+    const state = await stateOf(false, CONFIG, serve(signedSnapshot()));
+    expect(calls).toEqual([]);
+    expect(state).toEqual({ state: "off" });
+    expect(describeSnapshot(state)).toBe(P.snapshotState.off);
+    expect(describeSnapshot(state)).toContain("not looked up");
+  });
+
+  it("off: a toggle with no usable pin is also off", async () => {
+    calls = [];
+    expect(await stateOf(true, null, serve(signedSnapshot()))).toEqual({ state: "off" });
+    expect(await stateOf(true, { ...CONFIG, keyHex: "zz".repeat(32) }, serve(signedSnapshot()))).toEqual({ state: "off" });
+    expect(calls).toEqual([]);
+  });
+
+  it("verified: carries the entry count and the generation time from the verified file", async () => {
+    calls = [];
+    const state = await stateOf(true, CONFIG, serve(signedSnapshot({ entries: ENTRIES, generated_at: "2026-12-03T11:58:30Z" })));
+    expect(calls).toEqual([CONFIG.url]);
+    expect(state).toEqual({ state: "verified", entries: 3, generatedAt: "2026-12-03T11:58:30Z" });
+    const line = describeSnapshot(state);
+    expect(line).toContain("3 entries");
+    expect(line).toContain("2026-12-03T11:58:30Z");
+    expect(line).not.toContain("{");
+  });
+
+  it("verified: an empty snapshot is verified with a count of zero, not an error", async () => {
+    const state = await stateOf(true, CONFIG, serve(signedSnapshot({ entries: [] })));
+    expect(state).toEqual({ state: "verified", entries: 0, generatedAt: "2026-12-03T11:59:00Z" });
+    expect(describeSnapshot(state)).toContain("0 entries");
+  });
+
+  it("stale: a validly signed file older than the maximum age is stale, not verified", async () => {
+    const state = await stateOf(true, CONFIG, serve(signedSnapshot({ generated_at: "2026-12-03T11:00:00Z" })));
+    expect(state).toEqual({ state: "stale" });
+    expect(describeSnapshot(state)).toBe(P.snapshotState.stale);
+  });
+
+  it("error: a failed download", async () => {
+    const state = await stateOf(true, CONFIG, serve(() => Promise.resolve(new Response("nope", { status: 503 }))));
+    expect(state).toEqual({ state: "error", reason: "download" });
+    expect(describeSnapshot(state)).toBe(P.snapshotState.error.download);
+  });
+
+  it("error: a download that throws", async () => {
+    const state = await stateOf(true, CONFIG, serve(() => Promise.reject(new TypeError("network down"))));
+    expect(state.state).toBe("error");
+  });
+
+  it("error: a tampered file and an unknown key fail verification", async () => {
+    const tampered = signedSnapshot().replace('"version":7', '"version":8');
+    expect(await stateOf(true, CONFIG, serve(tampered))).toEqual({ state: "error", reason: "verification" });
+    const unknownKey = signedSnapshot({ key_id: "someone-else" });
+    expect(await stateOf(true, CONFIG, serve(unknownKey))).toEqual({ state: "error", reason: "verification" });
+    expect(describeSnapshot({ state: "error", reason: "verification" })).toBe(P.snapshotState.error.verification);
+  });
+
+  it("error: a file that is not a snapshot at all", async () => {
+    expect((await stateOf(true, CONFIG, serve("{}"))).state).toBe("error");
+    expect((await stateOf(true, CONFIG, serve("not json"))).state).toBe("error");
+  });
+
+  it("an error or stale state is never reported alongside a clean status", async () => {
+    for (const body of [signedSnapshot({ generated_at: "2026-12-03T11:00:00Z" }), signedSnapshot().replace('"version":7', '"version":8')]) {
+      const out = await check(true, CONFIG, serve(body));
+      expect(out.kind === "result" && out.view.status).not.toBe("no_issues_found");
+    }
+  });
+
+  it("unavailable: a view with no banner and no verified label never reads as verified", async () => {
+    const out = await check(false, CONFIG, serve(signedSnapshot()));
+    if (out.kind !== "result") throw new Error("expected a result");
+    const base = out.view;
+    expect(snapshotUi({ ...base, banners: [], snapshotLabel: "not provided" }, null)).toEqual({ state: "error", reason: "unavailable" });
+    expect(snapshotUi({ ...base, banners: [], snapshotLabel: "verified" }, null)).toEqual({ state: "error", reason: "unavailable" });
+    expect(snapshotUi({ ...base, banners: [], snapshotLabel: "verified" }, '{"entries":"x","generated_at":"2026-12-03T11:59:00Z"}')).toEqual({ state: "error", reason: "unavailable" });
+    expect(snapshotUi({ ...base, banners: [], snapshotLabel: "verified" }, '{"entries":[],"generated_at":"<script>"}')).toEqual({ state: "error", reason: "unavailable" });
+    const banner = (kind: (typeof base.banners)[number]["kind"]) => ({ ...base, banners: [{ kind, title: "t", detail: "d" }] });
+    expect(snapshotUi(banner("snapshot_missing"), null)).toEqual({ state: "error", reason: "unavailable" });
+    expect(snapshotUi(banner("offline"), null)).toEqual({ state: "error", reason: "download" });
+    expect(snapshotUi(banner("permission"), null)).toEqual({ state: "error", reason: "download" });
+  });
+
+  it("every state has a line, and none of them says the word safe", () => {
+    const all: SnapshotUi[] = [
+      { state: "off" },
+      { state: "verified", entries: 12, generatedAt: "2026-12-03T11:59:00Z" },
+      { state: "stale" },
+      { state: "error", reason: "download" },
+      { state: "error", reason: "verification" },
+      { state: "error", reason: "unavailable" },
+    ];
+    const lines = all.map(describeSnapshot);
+    expect(new Set(lines).size).toBe(all.length);
+    for (const line of lines) expect(line).not.toMatch(/\bsafe(ly|ty)?\b/i);
   });
 });
 

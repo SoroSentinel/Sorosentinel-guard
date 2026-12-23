@@ -1,4 +1,4 @@
-import { classify, containsSecretSeed, type CheckRun } from "@sorosentinel/cli";
+import { SNAPSHOT_LABEL, classify, containsSecretSeed, type CheckRun } from "@sorosentinel/cli";
 import {
   NETWORKS,
   failureView,
@@ -22,8 +22,21 @@ import { PLAYGROUND_SNAPSHOT, isConfigured, pinsFor, type PlaygroundSnapshot } f
  * is the signed snapshot download that Guard verifies before use.
  */
 
+/**
+ * What the page says about Intel's snapshot after a check. `off` is the default
+ * and the only state reachable while `snapshot-config.ts` is null; the other
+ * three exist only for a configured pin and the opt-in toggle.
+ */
+export type SnapshotUi =
+  | { readonly state: "off" }
+  | { readonly state: "verified"; readonly entries: number; readonly generatedAt: string }
+  | { readonly state: "stale" }
+  | { readonly state: "error"; readonly reason: SnapshotErrorReason };
+
+export type SnapshotErrorReason = "download" | "verification" | "unavailable";
+
 export type PlaygroundOutcome =
-  | { readonly kind: "result"; readonly view: ResultView; readonly rawDetails: TechnicalDetailsView; readonly shareable: boolean }
+  | { readonly kind: "result"; readonly view: ResultView; readonly rawDetails: TechnicalDetailsView; readonly shareable: boolean; readonly snapshot: SnapshotUi }
   | { readonly kind: "failure"; readonly view: FailureView; readonly shareable: false };
 
 export interface PlaygroundRequest {
@@ -96,7 +109,77 @@ export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps
     return { kind: "failure", view: failureView(failure), shareable: false };
   }
   const view = forPlayground(outcome.view, book !== null);
-  return { kind: "result", view, rawDetails: buildTechnicalDetails(outcome.run, view), shareable: isShareable(req.text) };
+  const snapshot = active === null ? OFF : snapshotUi(outcome.view, outcome.load.snapshot?.text ?? null);
+  return { kind: "result", view, rawDetails: buildTechnicalDetails(outcome.run, view), shareable: isShareable(req.text), snapshot };
+}
+
+const OFF: SnapshotUi = { state: "off" };
+
+/** `generated_at` is shown to the reader, so only a plain UTC timestamp is accepted. */
+const GENERATED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+
+/**
+ * Maps Guard's own verdict on the snapshot (the label and banners the extension
+ * builds from `checkSnapshot`) onto the page's four states. Nothing here decides
+ * trust: `verified` is reported only when Guard said so, and the count and time
+ * come from that same text. Anything unreadable is an error, never a quiet `off`.
+ */
+export function snapshotUi(view: ResultView, snapshotText: string | null): SnapshotUi {
+  const banner = view.banners[0];
+  if (banner === undefined) {
+    return view.snapshotLabel === SNAPSHOT_LABEL.verified ? verifiedUi(snapshotText) : { state: "error", reason: "unavailable" };
+  }
+  switch (banner.kind) {
+    case "stale":
+      return { state: "stale" };
+    case "snapshot_rejected":
+      return { state: "error", reason: "verification" };
+    case "fetch_failed":
+    case "offline":
+    case "permission":
+      return { state: "error", reason: "download" };
+    case "snapshot_missing":
+    case "no_snapshot":
+      return { state: "error", reason: "unavailable" };
+    default:
+      return assertNever(banner.kind);
+  }
+}
+
+function verifiedUi(text: string | null): SnapshotUi {
+  const unavailable: SnapshotUi = { state: "error", reason: "unavailable" };
+  if (text === null) return unavailable;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return unavailable;
+  }
+  if (typeof parsed !== "object" || parsed === null) return unavailable;
+  const entries: unknown = (parsed as Record<string, unknown>)["entries"];
+  const generatedAt: unknown = (parsed as Record<string, unknown>)["generated_at"];
+  if (!Array.isArray(entries) || typeof generatedAt !== "string" || !GENERATED_AT.test(generatedAt)) return unavailable;
+  return { state: "verified", entries: entries.length, generatedAt };
+}
+
+function assertNever(value: never): never {
+  throw new Error(`unhandled snapshot banner: ${String(value)}`);
+}
+
+/** The one sentence the page shows for a state, from the string catalog. */
+export function describeSnapshot(ui: SnapshotUi): string {
+  switch (ui.state) {
+    case "off":
+      return P.snapshotState.off;
+    case "verified":
+      return P.snapshotState.verified.replace("{count}", String(ui.entries)).replace("{time}", ui.generatedAt);
+    case "stale":
+      return P.snapshotState.stale;
+    case "error":
+      return P.snapshotState.error[ui.reason];
+    default:
+      return assertNever(ui);
+  }
 }
 
 /**

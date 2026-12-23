@@ -29,6 +29,21 @@ export const P = {
   snapshotToggleHelp:
     "Downloads Intel's signed list of flagged accounts, assets and contracts, once per check, and verifies its signature against a key pinned in this page. Off by default; without it, counterparties are not looked up.",
   snapshotUnavailable: "Not available yet: Intel has not published its snapshot signing key.",
+  /**
+   * One line per snapshot state (`describeSnapshot` in run.ts). {count} and {time}
+   * are filled from the verified snapshot's own metadata. Every line says what was
+   * and was not looked up; none of them claims anything about a counterparty.
+   */
+  snapshotState: {
+    off: "No Intel snapshot is in use, so accounts, assets and contracts were not looked up.",
+    verified: "Intel's signed snapshot was verified and used: {count} entries, generated {time}.",
+    stale: "Intel's snapshot is older than the maximum age and was not used, so accounts, assets and contracts were not looked up.",
+    error: {
+      download: "Intel's snapshot could not be downloaded, so accounts, assets and contracts were not looked up.",
+      verification: "Intel's snapshot did not verify against the pinned key and was not used, so accounts, assets and contracts were not looked up.",
+      unavailable: "Intel's snapshot could not be used, so accounts, assets and contracts were not looked up.",
+    },
+  },
   emptyResult: "Pick an example or paste a transaction, then choose Check.",
   working: "Checking…",
   shareNote: "The link in your address bar now reproduces this check. The transaction is in the part after #, which browsers never send to a server.",
