@@ -32,6 +32,21 @@ export const P = {
   authEntryToggle: "Read the input as a Soroban authorization entry",
   authEntryHelp:
     "Authorization entries are recognised automatically. Turn this on to read the input only as an authorization entry: anything that does not decode as one is reported as unanalyzable, never as a clean result.",
+  /**
+   * One line per snapshot state (`describeSnapshot` in run.ts). {count} and {time}
+   * are filled from the verified snapshot's own metadata. Every line says what was
+   * and was not looked up; none of them claims anything about a counterparty.
+   */
+  snapshotState: {
+    off: "No Intel snapshot is in use, so accounts, assets and contracts were not looked up.",
+    verified: "Intel's signed snapshot was verified and used: {count} entries, generated {time}.",
+    stale: "Intel's snapshot is older than the maximum age and was not used, so accounts, assets and contracts were not looked up.",
+    error: {
+      download: "Intel's snapshot could not be downloaded, so accounts, assets and contracts were not looked up.",
+      verification: "Intel's snapshot did not verify against the pinned key and was not used, so accounts, assets and contracts were not looked up.",
+      unavailable: "Intel's snapshot could not be used, so accounts, assets and contracts were not looked up.",
+    },
+  },
   emptyResult: "Pick an example or paste a transaction, then choose Check.",
   working: "Checking…",
   resultLabel: "Result",
@@ -109,6 +124,10 @@ export const EXAMPLE_TEXT = {
   feeBump: {
     label: "Fee paid by another account",
     detail: "A fee bump: an outer account pays the fee for a transaction that another account built. Effects are listed per account, so the fee payer appears next to the sender and the receiver.",
+  },
+  unknownNetwork: {
+    label: "Unknown network",
+    detail: "Signed for a network passphrase that Intel does not cover. The result stays partial and says the network is unknown, rather than judging the transaction.",
   },
   lookalike: {
     label: "Lookalike address",

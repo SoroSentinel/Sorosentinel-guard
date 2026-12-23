@@ -4,13 +4,13 @@
 
 One page where anyone can check a Stellar transaction without installing
 anything. Paste a base64 envelope, a `web+stellar:tx` link or JSON with an
-`xdr` field, or pick an example. The thirteen examples are the repository's own
+`xdr` field, or pick an example. The fourteen examples are the repository's own
 test fixtures:
 
 | Group | Examples |
 |---|---|
 | Everyday transactions | a plain XLM payment, closing an account, a `web+stellar` link |
-| Transactions built to mislead | a signer change after 49 small payments, an operation that spends another account, a lookalike address against an address book, a hash(x) signer, no expiry, a payment with no memo, a fee bump whose fee another account pays |
+| Transactions built to mislead | a signer change after 49 small payments, an operation that spends another account, a lookalike address against an address book, a hash(x) signer, no expiry, a payment with no memo, a fee bump whose fee another account pays, a network passphrase Intel does not cover |
 | Input mistakes | a cut-off paste, a secret key (a fresh random one), an address where a transaction belongs |
 
 It runs the same analysis as the CLI and the [extension](../extension/README.md)
@@ -68,6 +68,20 @@ is on, the page downloads Intel's signed snapshot once per check, verifies the
 signature against a key pinned in the page, and only then uses it; a failed
 download, a tampered file or a key mismatch leaves the result `partial` with a
 banner, never a clean result.
+
+After each check made with the toggle on, one line under the checkbox says which
+of four states applies (`describeSnapshot` in `src/run.ts`; the text is in
+`src/strings.ts`):
+
+| State | When | What the line says |
+|---|---|---|
+| `off` | toggle off, or no usable pin | no snapshot is in use; counterparties were not looked up |
+| `verified` | Guard accepted the signature and freshness | the entry count and the file's `generated_at` time |
+| `stale` | validly signed but older than the maximum age | the snapshot was not used |
+| `error` | download failed, verification failed, or the file was unreadable | the snapshot was not used, with the reason |
+
+`verified` is reported only when Guard itself said so; anything the page cannot
+read becomes `error`, never a quiet `off`.
 
 The toggle stays disabled until `src/snapshot-config.ts` holds a pin. That
 needs two things first: Intel publishing its snapshot signing key, and a copy of

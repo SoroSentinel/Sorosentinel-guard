@@ -9,6 +9,7 @@ import noTimeBounds from "../../../fixtures/tx/hostile/no_time_bounds.json" with
 import otherSource from "../../../fixtures/tx/hostile/op_source_other_account.json" with { type: "json" };
 import buried from "../../../fixtures/tx/hostile/padding_buried_set_options.json" with { type: "json" };
 import truncated from "../../../fixtures/tx/hostile/truncated_xdr.json" with { type: "json" };
+import unknownNetwork from "../../../fixtures/tx/hostile/unknown_network.json" with { type: "json" };
 
 import { EXAMPLE_TEXT } from "./strings.ts";
 
@@ -42,6 +43,11 @@ function sep7Link(): string {
   return `web+stellar:tx?${params.toString()}`;
 }
 
+/** The JSON form carries the fixture's passphrase, which a bare envelope cannot. */
+function unknownNetworkJson(): string {
+  return JSON.stringify({ xdr: unknownNetwork.xdr, network_passphrase: unknownNetwork.network_passphrase });
+}
+
 function make(id: ExampleId, group: ExampleGroup, text: () => string, book: string | null = null): Example {
   return { id, group, label: EXAMPLE_TEXT[id].label, detail: EXAMPLE_TEXT[id].detail, text, book };
 }
@@ -57,6 +63,7 @@ export const EXAMPLES: readonly Example[] = [
   make("noExpiry", "tricky", () => noTimeBounds.xdr),
   make("noMemo", "tricky", () => memoRequired.xdr),
   make("feeBump", "tricky", () => feeBump.xdr),
+  make("unknownNetwork", "tricky", unknownNetworkJson),
   make("truncated", "input", () => truncated.xdr),
   make("secret", "input", () => Keypair.random().secret()),
   make("address", "input", () => PAYMENT_DESTINATION),

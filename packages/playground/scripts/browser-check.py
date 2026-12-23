@@ -38,7 +38,7 @@ def check_narrow(page, scheme, expected_count):
         width, scroll = page.evaluate("[window.innerWidth, document.documentElement.scrollWidth]")
         ok(width == 320 and scroll <= width, f"{label}: scrollWidth={scroll}, innerWidth={width}")
         visible = page.locator("#result").evaluate("""result => {
-            // Text inside a collapsed <details> is hidden on purpose; check_details covers it open.
+            // Text inside a collapsed <details> is hidden on purpose; the example loop covers it open.
             const text = [...result.querySelectorAll('*')].filter(el =>
                 [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.data.trim())
                 && (el.tagName === 'SUMMARY' || !el.closest('details:not([open])')));
@@ -123,9 +123,9 @@ with sync_playwright() as p:
             page.on("request", lambda r: requests.append(r.url))
         pg.goto(url); pg.wait_for_selector("button[data-example]")
         ok(pg.locator("#heading").inner_text().startswith("Check a Stellar"), f"[{scheme}] heading rendered")
-        n = pg.locator("button[data-example]").count(); ok(n == 13, f"[{scheme}] {n} example buttons")
+        n = pg.locator("button[data-example]").count(); ok(n == 14, f"[{scheme}] {n} example buttons")
         if scheme == "light": pg.screenshot(path=f"{out}/01-idle.png", full_page=True)
-        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None),("feeBump",None),("noMemo",None)]:
+        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None),("feeBump",None),("noMemo",None),("unknownNetwork","G-NETWORK-UNKNOWN")]:
             pg.click(f"button[data-example={ex}]")
             pg.wait_for_function(RESULT_READY)
             st = pg.locator("#result").get_attribute("data-status"); txt = pg.locator("#result").inner_text()
