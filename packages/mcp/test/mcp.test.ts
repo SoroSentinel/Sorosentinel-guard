@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { MAX_ENVELOPE_BASE64_LENGTH } from "@sorosentinel/guard-core";
 import { containsSecretSeed } from "@sorosentinel/cli";
 
-import type { ServerConfig } from "../src/config.ts";
+import { parseEndpoint, resolveEndpoints, type ServerConfig } from "../src/config.ts";
 import { createServer } from "../src/server.ts";
 
 const AS_OF = "2026-10-27T00:01:00Z";
@@ -201,22 +202,20 @@ describe("MCP lifecycle (legacy initialize handshake)", () => {
 });
 
 describe("JSON-RPC framing", () => {
-  it("rejects a parse error", async () => {
-    const reply = parse(await createServer(cfg).handleLine("{nope"));
-    expect(reply?.error?.code).toBe(-32700);
-    expect(reply?.id).toBeNull();
+  it.each([
+    { line: "{nope", id: null, code: -32700, message: "Parse error" },
+    { line: JSON.stringify(request(3, "resources/list")), id: 3, code: -32601, message: "Method not found" },
+    { line: JSON.stringify(request(4, "tools/call", { name: 42 })), id: 4, code: -32602, message: "Invalid params" },
+  ])("returns $code and handles the next request on the same server", async ({ line, id, code, message }) => {
+    const server = createServer(cfg);
+    expect(parse(await server.handleLine(line))).toEqual({ jsonrpc: "2.0", id, error: { code, message } });
+    expect(await call(server, request(5, "ping"))).toEqual({ jsonrpc: "2.0", id: 5, result: {} });
   });
 
   it("rejects a non-2.0 message and keeps a valid id", async () => {
     expect(parse(await createServer(cfg).handleLine(JSON.stringify({ id: 7, method: "ping" })))?.error?.code).toBe(-32600);
     expect(parse(await createServer(cfg).handleLine(JSON.stringify({ jsonrpc: "2.0", id: {}, method: "ping" })))?.error?.code).toBe(-32600);
     expect(parse(await createServer(cfg).handleLine(JSON.stringify([1, 2])))?.error?.code).toBe(-32600);
-  });
-
-  it("returns method not found", async () => {
-    const reply = await call(createServer(cfg), request(3, "resources/list"));
-    expect(reply?.error).toEqual({ code: -32601, message: "Method not found" });
-    expect(reply?.id).toBe(3);
   });
 
   it("rejects tools/call without a name", async () => {
@@ -227,6 +226,32 @@ describe("JSON-RPC framing", () => {
   it("rejects an unknown tool", async () => {
     const reply = await call(createServer(cfg), request(1, "tools/call", { name: "check_anything", arguments: {} }));
     expect(reply?.error).toEqual({ code: -32602, message: "Unknown tool." });
+  });
+});
+
+describe("MCP secret seed refusal", () => {
+  it("rejects seeds without echoing them anywhere in the reply for every advertised tool", async () => {
+    const server = createServer(cfg);
+    const listing = await call(server, request(1, "tools/list"));
+    const { tools } = listing?.result as { tools: Array<{ name: string }> };
+    expect(tools.length).toBeGreaterThan(0);
+
+    const secret = seed();
+    // Percent-encode the prefix explicitly since encodeURIComponent leaves base32 unchanged.
+    const encoded = "%53" + secret.slice(1);
+    for (const { name } of tools) {
+      for (const args of [{ xdr: secret }, { extra: [{ value: encoded }] }]) {
+        const line = await server.handleLine(JSON.stringify(request(2, "tools/call", { name, arguments: args })));
+        expect(line, name).not.toBeNull();
+        expect(line?.includes(secret), name).toBe(false);
+        expect(line?.includes(encoded), name).toBe(false);
+        expect(errorDoc(parse(line)), name).toMatchObject({
+          schema: "sorosentinel.cli.error/1",
+          exitCode: 2,
+          error: { code: "secret_key" },
+        });
+      }
+    }
   });
 });
 
@@ -283,10 +308,28 @@ describe("check_transaction", () => {
     expect(errorDoc(reply).error.code).toBe("invalid_params");
   });
 
-  it("reports oversized input as too_large", async () => {
-    const doc = errorDoc(await checkTransaction({ xdr: "A".repeat(1_100_000) }));
-    expect(doc.error.code).toBe("too_large");
+  it("reports oversized input as too_large and keeps serving", async () => {
+    const server = createServer(cfg);
+    const oversized = "A".repeat(MAX_ENVELOPE_BASE64_LENGTH + 1);
+    const reply = await call(server, request(1, "tools/call", { name: "check_transaction", arguments: { xdr: oversized } }));
+    const doc = errorDoc(reply);
+    expect(doc.schema).toBe("sorosentinel.cli.error/1");
     expect(doc.exitCode).toBe(2);
+    expect(doc.error.code).toBe("too_large");
+    expect(doc.error.message).toContain(String(MAX_ENVELOPE_BASE64_LENGTH + 1));
+    expect(toolText(reply)).not.toContain(oversized);
+    // The server stays alive and answers the next request after refusing the oversized one.
+    expect((await call(server, request(2, "ping")))?.result).toEqual({});
+  });
+
+  it("bounds oversized auth-entry XDR arguments the same way", async () => {
+    const oversized = "A".repeat(MAX_ENVELOPE_BASE64_LENGTH + 1);
+    const reply = await checkAuthEntry({ xdr: oversized });
+    const doc = errorDoc(reply);
+    expect(doc.schema).toBe("sorosentinel.cli.error/1");
+    expect(doc.exitCode).toBe(2);
+    expect(doc.error.code).toBe("too_large");
+    expect(toolText(reply)).not.toContain(oversized);
   });
 
   it("treats a truncated envelope as unanalyzable, not a clean result", async () => {
@@ -365,6 +408,45 @@ describe("check_auth_entry", () => {
   });
 });
 
+describe("endpoint config validation", () => {
+  it("accepts HTTPS endpoints and displays only the origin", () => {
+    const rpc = parseEndpoint("--rpc", "https://rpc.example.com/path?token=secret");
+    expect(rpc).toEqual({
+      url: "https://rpc.example.com/path?token=secret",
+      display: "https://rpc.example.com",
+    });
+    expect(rpc?.display).not.toContain("secret");
+    expect(parseEndpoint("--intel", "https://intel.example.com/api")).toEqual({
+      url: "https://intel.example.com/api",
+      display: "https://intel.example.com",
+    });
+  });
+
+  it("rejects remote http:// RPC and Intel URLs loudly", () => {
+    expect(() => parseEndpoint("--rpc", "http://rpc.example.com")).toThrow(/--rpc must be an https URL/);
+    expect(() => parseEndpoint("--intel", "http://intel.example.com")).toThrow(/--intel must be an https URL/);
+    expect(() => resolveEndpoints({ rpc: "http://10.0.0.5:8000", intel: undefined })).toThrow(/--rpc/);
+    expect(() => resolveEndpoints({ rpc: "https://rpc.example.com", intel: "http://intel.example.com" })).toThrow(/--intel/);
+    expect(() => parseEndpoint("--rpc", "ftp://rpc.example.com")).toThrow(/--rpc must be an https URL/);
+  });
+
+  it("allows http only for loopback hosts", () => {
+    expect(parseEndpoint("--rpc", "http://localhost:8000")?.url).toBe("http://localhost:8000/");
+    expect(parseEndpoint("--rpc", "http://127.0.0.1:8000")?.display).toBe("http://127.0.0.1:8000");
+    expect(parseEndpoint("--rpc", "http://[::1]:8000")?.display).toBe("http://[::1]:8000");
+    expect(() => parseEndpoint("--rpc", "http://localhost.example.com")).toThrow(/--rpc must be an https URL/);
+  });
+
+  it("starts offline cleanly when endpoints are omitted or blank", () => {
+    expect(resolveEndpoints({})).toEqual({ rpc: null, intel: null });
+    expect(resolveEndpoints({ rpc: "", intel: "   " })).toEqual({ rpc: null, intel: null });
+    const offlineCfg: ServerConfig = { ...cfg, ...resolveEndpoints({}) };
+    expect(offlineCfg.rpc).toBeNull();
+    expect(offlineCfg.intel).toBeNull();
+    expect(createServer(offlineCfg)).toBeDefined();
+  });
+});
+
 describe("explain_codes", () => {
   it("returns the codes document", async () => {
     const reply = await call(createServer(cfg), request(1, "tools/call", { name: "explain_codes" }));
@@ -373,5 +455,305 @@ describe("explain_codes", () => {
     expect(Object.keys(doc.findings).length).toBeGreaterThan(3);
     expect(doc.notChecked["NC-DECODE"]).toBeTypeOf("string");
     expect(doc.exitCodes["partial"]).toBe(3);
+  });
+});
+
+// --- JSON-RPC error-code matrix and survival (#249) --------------------------
+
+describe("JSON-RPC error codes", () => {
+  async function line(server: ReturnType<typeof createServer>, text: string): Promise<RpcReply | null> {
+    return parse(await server.handleLine(text));
+  }
+
+  /** After any bad input the same server instance must still answer a valid request. */
+  async function stillAlive(server: ReturnType<typeof createServer>): Promise<void> {
+    expect((await call(server, request(99, "ping")))?.result).toEqual({});
+    const tools = await call(server, request(100, "tools/list"));
+    expect((tools?.result as { tools: unknown[] }).tools).toHaveLength(3);
+    const check = checkDoc(await call(server, request(101, "tools/call", { name: "check_transaction", arguments: { xdr: payment.xdr } })));
+    expect(check.result.txHash).toBe(payment.expected?.tx_hash);
+  }
+
+  it("answers -32700 with a null id for text that is not JSON, and keeps serving", async () => {
+    const server = createServer(cfg);
+    for (const bad of ["{nope", "", "   ", "nul", '{"jsonrpc":"2.0","id":1,"method":"ping"', "\u0000", "undefined", "{'jsonrpc':'2.0'}", '{"a":1}}']) {
+      const reply = await line(server, bad);
+      expect(reply?.error?.code, JSON.stringify(bad)).toBe(-32700);
+      expect(reply?.error?.message).toBe("Parse error");
+      expect(reply?.id).toBeNull();
+      expect(reply?.result).toBeUndefined();
+      await stillAlive(server);
+    }
+  });
+
+  it("answers -32600 for JSON that is not a valid request, and keeps serving", async () => {
+    const server = createServer(cfg);
+    const invalid: unknown[] = [
+      42,
+      "ping",
+      null,
+      true,
+      [],
+      [{ jsonrpc: "2.0", id: 1, method: "ping" }],
+      {},
+      { jsonrpc: "2.0", id: 1 },
+      { jsonrpc: "2.0", id: 1, method: 7 },
+      { jsonrpc: "2.0", id: 1, method: null },
+      { jsonrpc: "1.0", id: 1, method: "ping" },
+      { id: 1, method: "ping" },
+      { jsonrpc: "2.0", id: true, method: "ping" },
+      { jsonrpc: "2.0", id: [1], method: "ping" },
+      { jsonrpc: "2.0", id: {}, method: "ping" },
+    ];
+    for (const message of invalid) {
+      const reply = await line(server, JSON.stringify(message));
+      expect(reply?.error?.code, JSON.stringify(message)).toBe(-32600);
+      expect(reply?.error?.message).toBe("Invalid Request");
+      await stillAlive(server);
+    }
+  });
+
+  it("keeps a valid id on an invalid request, and uses null otherwise", async () => {
+    const server = createServer(cfg);
+    expect((await line(server, JSON.stringify({ id: 7, method: "ping" })))?.id).toBe(7);
+    expect((await line(server, JSON.stringify({ id: "abc", method: "ping" })))?.id).toBe("abc");
+    expect((await line(server, JSON.stringify({ id: {}, method: "ping" })))?.id).toBeNull();
+    expect((await line(server, JSON.stringify([])))?.id).toBeNull();
+  });
+
+  it("answers -32601 for an unknown method and echoes the request id", async () => {
+    const server = createServer(cfg);
+    for (const method of ["resources/list", "prompts/list", "tools/call/extra", "TOOLS/LIST", "tools/list ", "", "rpc.discover", "initialize/", "__proto__"]) {
+      for (const id of [0, 3, "req-1", null]) {
+        const reply = await call(server, { jsonrpc: "2.0", id, method });
+        expect(reply?.error, `${method} ${String(id)}`).toEqual({ code: -32601, message: "Method not found" });
+        expect(reply?.id).toBe(id);
+      }
+      await stillAlive(server);
+    }
+  });
+
+  it("answers -32602 for malformed tools/call params, and keeps serving", async () => {
+    const server = createServer(cfg);
+    const malformed: unknown[] = [undefined, null, "check_transaction", 5, [], ["check_transaction"], {}, { name: 42 }, { name: null }, { name: ["x"] }, { name: {} }, { arguments: {} }];
+    for (const params of malformed) {
+      const reply = await call(server, request(5, "tools/call", params));
+      expect(reply?.error?.code, JSON.stringify(params)).toBe(-32602);
+      expect(reply?.error?.message).toBe("Invalid params");
+      expect(reply?.id).toBe(5);
+      await stillAlive(server);
+    }
+  });
+
+  it("answers -32602 for an unknown tool name, whatever the arguments", async () => {
+    const server = createServer(cfg);
+    for (const name of ["", "check_anything", "CHECK_TRANSACTION", "check_transaction ", "../etc/passwd", "explain_codes\n"]) {
+      const reply = await call(server, request(6, "tools/call", { name, arguments: {} }));
+      expect(reply?.error, JSON.stringify(name)).toEqual({ code: -32602, message: "Unknown tool." });
+    }
+    await stillAlive(server);
+  });
+
+  it("reports invalid arguments to a known tool in the tool result, with the CLI error document", async () => {
+    // Bad arguments are not a protocol failure: the tool ran and refused them, so
+    // the server answers with an `isError` tool result (not a JSON-RPC error) that
+    // carries the same document the CLI prints. Pinned here so a change is deliberate.
+    const server = createServer(cfg);
+    const cases: Array<{ tool: string; args: unknown; code: string }> = [
+      { tool: "check_transaction", args: {}, code: "invalid_params" },
+      { tool: "check_transaction", args: { xdr: 42 }, code: "invalid_params" },
+      { tool: "check_transaction", args: { xdr: payment.xdr, network: false }, code: "invalid_params" },
+      { tool: "check_transaction", args: { xdr: payment.xdr, as_of: "not a date" }, code: "bad_as_of" },
+      { tool: "check_transaction", args: { xdr: payment.xdr, known_addresses: "G" }, code: "invalid_params" },
+      { tool: "check_transaction", args: [1, 2], code: "invalid_params" },
+      { tool: "check_transaction", args: "xdr", code: "invalid_params" },
+      { tool: "check_auth_entry", args: {}, code: "invalid_params" },
+      { tool: "check_auth_entry", args: { xdr: ["a"] }, code: "invalid_params" },
+    ];
+    for (const c of cases) {
+      const reply = await call(server, request(8, "tools/call", { name: c.tool, arguments: c.args }));
+      expect(reply?.error, JSON.stringify(c)).toBeUndefined();
+      const doc = errorDoc(reply);
+      expect(doc.schema).toBe("sorosentinel.cli.error/1");
+      expect(doc.error.code, JSON.stringify(c)).toBe(c.code);
+      expect(doc.exitCode).toBe(2);
+    }
+    await stillAlive(server);
+  });
+
+  it("answers -32603 without leaking the cause when something unexpected fails", async () => {
+    const broken: ServerConfig = {
+      ...cfg,
+      now: () => {
+        throw new Error("boom: internal detail /srv/secret/path");
+      },
+    };
+    const server = createServer(broken);
+    const raw = await server.handleLine(JSON.stringify(request(9, "tools/call", { name: "check_transaction", arguments: { xdr: payment.xdr } })));
+    const reply = parse(raw);
+    expect(reply?.error).toEqual({ code: -32603, message: "Internal error" });
+    expect(reply?.id).toBe(9);
+    expect(raw).not.toContain("boom");
+    expect(raw).not.toContain("/srv/secret");
+    // The server object is still usable afterwards.
+    expect((await call(server, request(10, "ping")))?.result).toEqual({});
+  });
+
+  it("stays silent for notifications, even bad ones, and still serves afterwards", async () => {
+    const server = createServer(cfg);
+    for (const message of [
+      { jsonrpc: "2.0", method: "no/such/method" },
+      { jsonrpc: "2.0", method: "tools/call", params: {} },
+      { jsonrpc: "2.0", method: "tools/call", params: { name: "check_anything" } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+    ]) {
+      expect(await server.handleLine(JSON.stringify(message)), JSON.stringify(message)).toBeNull();
+    }
+    await stillAlive(server);
+  });
+
+  it("answers a burst of mixed good and bad lines in order, one reply per request", async () => {
+    const server = createServer(cfg);
+    const lines = [
+      JSON.stringify(request(1, "ping")),
+      "{broken",
+      JSON.stringify(request(2, "nope")),
+      JSON.stringify(request(3, "tools/call", { name: "nope" })),
+      JSON.stringify(request(4, "ping")),
+    ];
+    const replies = [];
+    for (const l of lines) replies.push(parse(await server.handleLine(l)));
+    expect(replies.map((r) => r?.error?.code ?? "ok")).toEqual(["ok", -32700, -32601, -32602, "ok"]);
+    expect(replies.map((r) => r?.id)).toEqual([1, null, 2, 3, 4]);
+  });
+});
+
+// --- Secret seeds never get in and never come back out (#250) ----------------
+
+describe("secret seeds in tool input", () => {
+  const secret = seed();
+  const encoded = encodeURIComponent(secret);
+  const PARTIAL = secret.slice(0, 12);
+
+  /** A seed anywhere in the raw reply is a leak; so is a recognisable piece of it. */
+  function expectNoLeak(raw: string | null): void {
+    expect(raw).not.toBeNull();
+    const text = raw ?? "";
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(PARTIAL);
+    expect(text).not.toContain(secret.toLowerCase());
+    expect(text).not.toContain(encoded);
+    expect(text).not.toContain(btoa(secret));
+    expect(containsSecretSeed(text)).toBe(false);
+  }
+
+  async function refuse(name: string, args: unknown): Promise<void> {
+    const raw = await createServer(cfg).handleLine(JSON.stringify(request(1, "tools/call", { name, arguments: args })));
+    expectNoLeak(raw);
+    const reply = parse(raw);
+    // A structured tool refusal, not a crash and not a protocol error.
+    expect(reply?.error, `${name} ${JSON.stringify(args).replaceAll(secret, "<seed>")}`).toBeUndefined();
+    const doc = errorDoc(reply);
+    expect(doc.schema).toBe("sorosentinel.cli.error/1");
+    expect(doc.error.code).toBe("secret_key");
+    expect(doc.exitCode).toBe(2);
+  }
+
+  it("is a valid seed, so these tests exercise the real detector", () => {
+    expect(containsSecretSeed(secret)).toBe(true);
+    expect(containsSecretSeed(`prefix ${secret} suffix`)).toBe(true);
+  });
+
+  it("refuses a seed passed to check_transaction in any text argument", async () => {
+    for (const key of ["xdr", "sep7_uri", "network", "as_of"]) {
+      await refuse("check_transaction", { xdr: payment.xdr, [key]: secret });
+    }
+  });
+
+  it("refuses a seed passed to check_auth_entry in any text argument", async () => {
+    for (const key of ["xdr", "network", "as_of"]) {
+      await refuse("check_auth_entry", { xdr: entry.xdr, [key]: secret });
+    }
+    await refuse("check_auth_entry", { xdr: secret });
+  });
+
+  it("refuses a seed passed to explain_codes, which takes no arguments", async () => {
+    await refuse("explain_codes", { anything: secret });
+    await refuse("explain_codes", { nested: { deeper: [secret] } });
+  });
+
+  it("refuses a seed however it is wrapped", async () => {
+    for (const wrapped of [
+      secret,
+      ` ${secret} `,
+      `before ${secret} after`,
+      `{"secret":"${secret}"}`,
+      `web+stellar:tx?xdr=AAAA&memo=${encoded}`,
+      encoded,
+      `${payment.xdr}\n${secret}`,
+    ]) {
+      await refuse("check_transaction", { xdr: wrapped });
+    }
+  });
+
+  it("refuses a seed hidden in an array, a nested object or the address book", async () => {
+    await refuse("check_transaction", { xdr: payment.xdr, known_addresses: [payment.expected?.source ?? "", secret] });
+    await refuse("check_transaction", { xdr: payment.xdr, extra: { a: { b: [{ c: secret }] } } });
+    await refuse("check_transaction", { xdr: payment.xdr, known_addresses: [`label ${secret}`] });
+  });
+
+  it("refuses a seed even sent to an unknown tool, before the tool name is looked at", async () => {
+    await refuse("not_a_tool", { xdr: secret });
+  });
+
+  it("does not echo a seed used as a tool name, a method name or a malformed line", async () => {
+    const server = createServer(cfg);
+    for (const text of [
+      JSON.stringify(request(1, "tools/call", { name: secret, arguments: {} })),
+      JSON.stringify(request(2, secret)),
+      JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: 5, extra: secret } }),
+      `{"jsonrpc":"2.0","id":4,"method":"${secret}"`,
+      secret,
+      JSON.stringify([secret]),
+    ]) {
+      expectNoLeak(await server.handleLine(text));
+    }
+  });
+
+  it("still analyses public keys, contract ids and transactions: only seeds are refused", async () => {
+    const source = payment.expected?.source ?? "";
+    expect(source.startsWith("G")).toBe(true);
+    const doc = checkDoc(await checkTransaction({ xdr: payment.xdr, known_addresses: [source] }));
+    expect(doc.result.txHash).toBe(payment.expected?.tx_hash);
+    // A public key where a transaction is expected is a different error, not a secret one.
+    expect(errorDoc(await checkTransaction({ xdr: source })).error.code).toBe("account_address");
+    // A string that merely starts with S and looks like a seed but fails its checksum is not one.
+    const notASeed = `${secret.slice(0, -1)}${secret.endsWith("A") ? "B" : "A"}`;
+    expect(containsSecretSeed(notASeed)).toBe(false);
+    expect(toolText(await checkTransaction({ xdr: notASeed }))).not.toContain("secret_key");
+  });
+
+  it("makes no network call and runs no analysis for a refused call", async () => {
+    let calls = 0;
+    const counting: ServerConfig = {
+      ...cfg,
+      fetch: (async () => {
+        calls++;
+        throw new Error("network call");
+      }) as typeof fetch,
+    };
+    const raw = await createServer(counting).handleLine(
+      JSON.stringify(request(1, "tools/call", { name: "check_transaction", arguments: { xdr: secret, network: "testnet" } })),
+    );
+    expectNoLeak(raw);
+    expect(calls).toBe(0);
+  });
+
+  it("keeps serving after a refusal, and the next call is unaffected", async () => {
+    const server = createServer(cfg);
+    const refused = await server.handleLine(JSON.stringify(request(1, "tools/call", { name: "check_transaction", arguments: { xdr: secret } })));
+    expectNoLeak(refused);
+    const next = checkDoc(await call(server, request(2, "tools/call", { name: "check_transaction", arguments: { xdr: payment.xdr } })));
+    expect(next.result.txHash).toBe(payment.expected?.tx_hash);
   });
 });

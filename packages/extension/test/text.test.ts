@@ -18,36 +18,73 @@ const BLOCKED = compileBlocklist(
   parseBlocklistYaml(readFileSync(new URL("../../../intel-schemas/blocklist.yaml", import.meta.url), "utf8")),
 );
 
-/** Every string a catalog can produce; functions are called with placeholder arguments. */
-function strings(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (typeof value === "function") return strings((value as (...a: unknown[]) => unknown)("x", "y", "z"));
-  if (Array.isArray(value)) return value.flatMap(strings);
-  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(strings);
+/**
+ * Every string a catalog can produce, tagged with its key path. Template
+ * functions are invoked with both singular/plural numeric samples (0, 1, 2)
+ * and string placeholders so every grammatical branch is checked.
+ */
+function collectEntries(value: unknown, path: string): Array<{ path: string; text: string }> {
+  if (typeof value === "string") return [{ path, text: value }];
+  if (typeof value === "function") {
+    const fn = value as (...a: unknown[]) => unknown;
+    const samples: ReadonlyArray<readonly unknown[]> = [
+      [0, 0, 0],
+      [1, 1, 1],
+      [2, 2, 2],
+      ["x", "y", "z"],
+    ];
+    return samples.flatMap((args, idx) => collectEntries(fn(...args), `${path}[sample:${idx}]`));
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item, idx) => collectEntries(item, `${path}[${idx}]`));
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.entries(value).flatMap(([k, v]) => collectEntries(v, `${path}.${k}`));
+  }
   return [];
 }
 
-const ALL = [...strings(T), ...strings(MANIFEST), ...strings(CLI_TEXT)];
+const EXTENSION_ENTRIES = [
+  ...collectEntries(T, "T"),
+  ...collectEntries(MANIFEST, "MANIFEST"),
+];
+const ALL_ENTRIES = [
+  ...EXTENSION_ENTRIES,
+  ...collectEntries(CLI_TEXT, "CLI_TEXT"),
+];
 
 function read(relative: string): string {
   return readFileSync(new URL(relative, import.meta.url), "utf8");
 }
 
 describe("extension text catalog (AGENTS.md §3.1, §5)", () => {
-  it("has strings to check", () => {
-    expect(ALL.length).toBeGreaterThan(100);
+  it("has strings to check across T, MANIFEST, and CLI_TEXT", () => {
+    expect(EXTENSION_ENTRIES.length).toBeGreaterThan(100);
+    expect(ALL_ENTRIES.length).toBeGreaterThan(EXTENSION_ENTRIES.length);
   });
 
-  it("uses no blocklisted term", () => {
-    expect(ALL.flatMap((s) => findBlockedTerms(BLOCKED, s))).toEqual([]);
+  it("uses no blocklisted term in any extension or shared catalog string", () => {
+    const violations = ALL_ENTRIES.flatMap(({ path, text }) => {
+      const terms = findBlockedTerms(BLOCKED, text);
+      return terms.length > 0 ? [{ path, terms, text }] : [];
+    });
+    expect(violations).toEqual([]);
   });
 
-  it('never says "safe"', () => {
-    expect(ALL.filter((s) => /\bsafe(ly|ty)?\b/i.test(s))).toEqual([]);
+  it('never says "safe" (or safely/safety) in any branch', () => {
+    const violations = ALL_ENTRIES.filter(({ text }) => /\bsafe(ly|ty)?\b/i.test(text));
+    expect(violations).toEqual([]);
   });
 
   it("uses only public signal names, never internal verdict levels", () => {
-    expect(ALL.filter((s) => /\b(benign|suspicious|malicious)\b/i.test(s))).toEqual([]);
+    const violations = ALL_ENTRIES.filter(({ text }) => /\b(benign|suspicious|malicious)\b/i.test(text));
+    expect(violations).toEqual([]);
+  });
+
+  it("blocklist and no-safe checks reject prohibited terms (self-check)", () => {
+    expect(findBlockedTerms(BLOCKED, "This address is a scam").length).toBeGreaterThan(0);
+    expect(findBlockedTerms(BLOCKED, "Contract appears malicious").length).toBeGreaterThan(0);
+    expect(/\bsafe\b/i.test("This transaction looks safe")).toBe(true);
   });
 });
 

@@ -1,4 +1,5 @@
-import { MAX_SNAPSHOT_BYTES } from "@sorosentinel/guard-core";
+import { Keypair } from "@stellar/stellar-sdk";
+import { DEFAULT_MAX_AGE_SECONDS, MAX_SNAPSHOT_BYTES, checkSnapshot } from "@sorosentinel/guard-core";
 import { describe, expect, it } from "vitest";
 
 import { loadSnapshot } from "../src/snapshot.ts";
@@ -221,5 +222,118 @@ describe("inspect: how the snapshot state reads on screen", () => {
     });
     expect(outcome.view?.banners[0]?.kind).toBe("fetch_failed");
     expect(outcome.view?.status).toBe("partial");
+  });
+});
+
+describe("the extension enforces the same pin, maxAge and network rules as core", () => {
+  const deps = { fetch: noFetch(), online: true, permitted: true };
+  const asOfNow = asOf();
+
+  /** Runs the snapshot through the extension and through core directly. */
+  async function both(text: string, pins: Record<string, Uint8Array>) {
+    const outcome = await inspect(req({ snapshotPasted: text }, pins), deps);
+    const core = checkSnapshot(JSON.parse(text) as unknown, {
+      network: "public",
+      asOf: asOfNow,
+      pinnedKeys: pins,
+      maxAgeSeconds: DEFAULT_MAX_AGE_SECONDS,
+    });
+    return { outcome, core };
+  }
+
+  function expectRejected(outcome: Awaited<ReturnType<typeof inspect>>) {
+    // Whatever the reason, a rejected snapshot is partial, says so on screen,
+    // and can never read as a clean result (AGENTS.md invariants 2 and 9).
+    expect(outcome.view?.status).toBe("partial");
+    expect(outcome.view?.status).not.toBe("no_issues_found");
+    expect(outcome.view?.banners.length).toBeGreaterThan(0);
+  }
+
+  it("accepts a snapshot exactly at the maxAge limit and rejects one second past it", async () => {
+    const atLimit = signedSnapshot({ generatedAt: new Date(asOfNow.getTime() - DEFAULT_MAX_AGE_SECONDS * 1000) });
+    const a = await both(atLimit.text, atLimit.pins);
+    expect(a.outcome.run?.result.snapshotStatus).toBe("verified");
+    expect(a.core.ok).toBe(true);
+
+    const pastLimit = signedSnapshot({ generatedAt: new Date(asOfNow.getTime() - (DEFAULT_MAX_AGE_SECONDS + 1) * 1000) });
+    const b = await both(pastLimit.text, pastLimit.pins);
+    expect(b.outcome.run?.result.snapshotStatus).toBe("stale");
+    expect(b.core).toEqual({ ok: false, reason: "stale" });
+    expectRejected(b.outcome);
+  });
+
+  it("rejects a snapshot whose body was changed after it was signed", async () => {
+    const good = signedSnapshot({ generatedAt: new Date(asOfNow.getTime() - 60_000) });
+    const tampered = JSON.stringify({ ...(JSON.parse(good.text) as object), ruleset_version: "2026.10.2" });
+    const { outcome, core } = await both(tampered, good.pins);
+    expect(outcome.run?.result.snapshotStatus).toBe("bad_signature");
+    expect(core).toEqual({ ok: false, reason: "bad_signature" });
+    expect(outcome.view?.banners[0]?.kind).toBe("snapshot_rejected");
+    expectRejected(outcome);
+  });
+
+  it("rejects a snapshot signed by another key under a pinned key id", async () => {
+    const good = signedSnapshot({ generatedAt: new Date(asOfNow.getTime() - 60_000) });
+    const impostor = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(9));
+    const pins = { "test-key-1": Uint8Array.from(impostor.rawPublicKey()) };
+    const { outcome, core } = await both(good.text, pins);
+    expect(outcome.run?.result.snapshotStatus).toBe("bad_signature");
+    expect(core).toEqual({ ok: false, reason: "bad_signature" });
+    expectRejected(outcome);
+  });
+
+  it("rejects a snapshot for the wrong network even when its signature is valid", async () => {
+    const testnet = signedSnapshot({ generatedAt: new Date(asOfNow.getTime() - 60_000), network: "testnet" });
+    const { outcome, core } = await both(testnet.text, testnet.pins);
+    expect(outcome.run?.result.snapshotStatus).toBe("network_mismatch");
+    expect(core).toEqual({ ok: false, reason: "network_mismatch" });
+    expectRejected(outcome);
+  });
+
+  it("rejects a snapshot dated in the future", async () => {
+    const future = signedSnapshot({ generatedAt: new Date(asOfNow.getTime() + 60 * 60 * 1000) });
+    const { outcome, core } = await both(future.text, future.pins);
+    expect(outcome.run?.result.snapshotStatus).toBe("from_future");
+    expect(core).toEqual({ ok: false, reason: "from_future" });
+    expectRejected(outcome);
+  });
+
+  it("rejects malformed snapshot text rather than guessing", async () => {
+    for (const text of ["{", "[]", "null", JSON.stringify({ format_version: 1 })]) {
+      const outcome = await inspect(req({ snapshotPasted: text }, fresh.pins), deps);
+      expect(outcome.run?.result.snapshotStatus).toBe("malformed");
+      expectRejected(outcome);
+    }
+  });
+
+  it("refuses an oversized payload before verifying it, and says so", async () => {
+    // Pasted: one byte over the cap never reaches signature verification.
+    const pastedOutcome = await inspect(req({ snapshotPasted: "x".repeat(MAX_SNAPSHOT_BYTES + 1) }, fresh.pins), deps);
+    expect(pastedOutcome.run?.result.snapshotStatus).not.toBe("verified");
+    expectRejected(pastedOutcome);
+
+    // Fetched with a declared length over the cap: refused from the header alone.
+    const hugeDeclared = (async () =>
+      new Response("{}", { headers: { "content-length": String(MAX_SNAPSHOT_BYTES + 1) } })) as typeof fetch;
+    const fetched = await inspect(req({ snapshotUrl: URL_, fetchSnapshot: true }, fresh.pins), {
+      fetch: hugeDeclared,
+      online: true,
+      permitted: true,
+    });
+    expect(fetched.run?.result.snapshotStatus).not.toBe("verified");
+    expectRejected(fetched);
+    expect(fetched.view?.banners[0]?.kind).toBe("fetch_failed");
+  });
+
+  it("a snapshot at the size limit is not refused for its size", async () => {
+    const load = await loadSnapshot(settings({ snapshotPasted: "x".repeat(MAX_SNAPSHOT_BYTES) }), deps);
+    expect(load.state).toBe("pasted");
+  });
+
+  it("a snapshot signed by a key with no pin is rejected as unknown_key in both", async () => {
+    const { outcome, core } = await both(fresh.text, {});
+    expect(outcome.run?.result.snapshotStatus).toBe("unknown_key");
+    expect(core).toEqual({ ok: false, reason: "unknown_key" });
+    expectRejected(outcome);
   });
 });
