@@ -124,7 +124,7 @@ describe("examples/analyze-transaction", () => {
     });
 
     it("an operation Guard only decodes keeps its partial status", () => {
-      const r = runExample(flagged, pub(), [], other("benign", "decode_only_clawback"));
+      const r = runExample(flagged, pub(), [], other("benign", "manage_data_decode_only"));
       expect(r.status, r.stderr).toBe(0);
       expect(r.stdout).toContain("status: partial");
       expect(r.stdout).toMatch(/^operations: 1$/m);

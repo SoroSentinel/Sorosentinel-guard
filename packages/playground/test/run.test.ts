@@ -54,6 +54,19 @@ describe("examples show what they claim", () => {
     expect(out.view.status).toBe("partial");
   });
 
+  it("the missing-memo example says the memo requirement was not checked, never that it passed", async () => {
+    const out = await run(example("noMemo").text());
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    // The page makes no RPC call, so the destination's data entries are never read.
+    expect(out.view.findings.map((f) => f.code)).not.toContain("G-MEMO-REQUIRED");
+    const memo = out.view.notChecked.find((n) => n.code === "NC-MEMO-REQUIRED");
+    expect(memo?.hint).toContain("--rpc");
+    expect(out.view.status).toBe("partial");
+    // The payment itself is still analysed: 100 XLM leaves the sender and reaches the destination.
+    expect(out.view.effects.map((e) => e.worst)).toEqual(["-100.00001 XLM", "+100 XLM"]);
+  });
+
   it("a fee bump lists the outer fee payer, the inner sender and the receiver as separate accounts", async () => {
     const out = await run(example("feeBump").text());
     expect(out.kind).toBe("result");
