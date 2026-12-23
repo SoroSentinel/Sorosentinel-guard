@@ -104,7 +104,21 @@ export type AccountEffect =
       maxAmountB: bigint;
       minPrice: PoolPrice;
       maxPrice: PoolPrice;
-    };
+    }
+  /** Liquidity-pool withdraw: `sharesIn` pool shares burned for at least `minAmountA`/`minAmountB` of the two pool assets, which are identified only by `poolId` without ledger data. */
+  | {
+      kind: "pool_withdraw";
+      operationIndex: number;
+      account: string;
+      poolId: string;
+      sharesIn: bigint;
+      minAmountA: bigint;
+      minAmountB: bigint;
+    }
+  /** Reserve sponsorship. `change` is `begin` (source sponsors `sponsored`), `end` (source leaves the block), or `unclosed` (a `begin` with no matching `end` in the transaction). */
+  | { kind: "sponsorship"; operationIndex: number; account: string; change: "begin" | "end" | "unclosed"; sponsored: string | null }
+  /** Issuer (`account`) sets or clears authorization/clawback flags on `trustor`'s trustline for `asset`. */
+  | { kind: "trustline_flags"; operationIndex: number; account: string; trustor: string; asset: string; set: number; clear: number };
 
 /** A price as the exact fraction the operation carries (both positive). */
 export interface PoolPrice {

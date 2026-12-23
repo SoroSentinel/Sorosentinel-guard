@@ -442,6 +442,25 @@ function accountEffectFields(e: AccountEffect): [string, string][] {
         ["min_price", `${e.minPrice.n}/${e.minPrice.d}`],
         ["max_price", `${e.maxPrice.n}/${e.maxPrice.d}`],
       ];
+    case "pool_withdraw":
+      return [
+        ["pool_id", e.poolId],
+        ["shares_in_stroops", e.sharesIn.toString()],
+        ["min_amount_a_stroops", e.minAmountA.toString()],
+        ["min_amount_b_stroops", e.minAmountB.toString()],
+      ];
+    case "sponsorship": {
+      const out: [string, string][] = [["change", e.change]];
+      if (e.sponsored !== null) out.push(["sponsored", e.sponsored]);
+      return out;
+    }
+    case "trustline_flags":
+      return [
+        ["trustor", e.trustor],
+        ["asset", e.asset],
+        ["flags_set", String(e.set)],
+        ["flags_clear", String(e.clear)],
+      ];
     case "revoke_sponsorship": {
       const out: [string, string][] = [["target_type", e.target.type]];
       switch (e.target.type) {

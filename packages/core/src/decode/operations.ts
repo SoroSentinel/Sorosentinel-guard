@@ -27,15 +27,15 @@ export function operationSupport(type: OperationType): OperationSupport {
     case "clawback":
     case "clawbackClaimableBalance":
     case "liquidityPoolDeposit":
+    case "beginSponsoringFutureReserves":
+    case "endSponsoringFutureReserves":
+    case "setTrustLineFlags":
+    case "liquidityPoolWithdraw":
       return "effects";
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "beginSponsoringFutureReserves":
-    case "endSponsoringFutureReserves":
-    case "setTrustLineFlags":
-    case "liquidityPoolWithdraw":
     case "extendFootprintTtl":
     case "restoreFootprint":
       return "decode_only";

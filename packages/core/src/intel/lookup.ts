@@ -79,6 +79,14 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
       case "clawback_claimable_balance":
       case "claim_claimable_balance":
       case "liquidity_pool_deposit":
+      case "pool_withdraw":
+        break;
+      case "sponsorship":
+        if (e.sponsored !== null) addAccount(e.sponsored, "balance");
+        break;
+      case "trustline_flags":
+        addAccount(e.trustor, "balance");
+        addAsset(e.asset, "trustline");
         break;
       case "revoke_sponsorship": {
         const t = e.target;
