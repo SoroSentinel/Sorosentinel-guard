@@ -92,6 +92,10 @@ export const EXAMPLE_TEXT = {
   },
   hashx: { label: "Hash(x) signer", detail: "Adds a signer that is a hash preimage rather than a key." },
   noExpiry: { label: "No expiry", detail: "No upper time bound: valid until its sequence number is used." },
+  noMemo: {
+    label: "Payment without a memo",
+    detail: "A payment with no memo to an account that may require one (SEP-29). This page makes no RPC call, so the destination is not read and the memo requirement is listed as not checked.",
+  },
   feeBump: {
     label: "Fee paid by another account",
     detail: "A fee bump: an outer account pays the fee for a transaction that another account built. Effects are listed per account, so the fee payer appears next to the sender and the receiver.",

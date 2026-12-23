@@ -428,6 +428,42 @@ function accountEffectFields(e: AccountEffect): [string, string][] {
       return [["destination", e.destination]];
     case "merge":
       return [["destination", e.destination]];
+    case "clawback_claimable_balance":
+    case "claim_claimable_balance":
+      return [
+        ["balance_id", e.balanceId],
+        ["amount", e.amount],
+      ];
+    case "revoke_sponsorship": {
+      const out: [string, string][] = [["target_type", e.target.type]];
+      switch (e.target.type) {
+        case "account":
+          out.push(["sponsored_account", e.target.account]);
+          break;
+        case "trustline":
+          out.push(["sponsored_account", e.target.account], ["asset", e.target.asset]);
+          break;
+        case "trustline_pool_share":
+          out.push(["sponsored_account", e.target.account], ["liquidity_pool_id", e.target.liquidityPoolId]);
+          break;
+        case "offer":
+          out.push(["seller", e.target.seller], ["offer_id", e.target.offerId.toString()]);
+          break;
+        case "data":
+          out.push(["sponsored_account", e.target.account], ["data_name", sanitizeHexBytes(e.target.dataNameHex)]);
+          break;
+        case "claimable_balance":
+          out.push(["balance_id", e.target.balanceId]);
+          break;
+        case "signer":
+          out.push(["sponsored_account", e.target.account], ["signer", e.target.signer], ["signer_type", e.target.signerType]);
+          break;
+        default:
+          return assertNever(e.target);
+      }
+      out.push(["base_reserves", e.baseReserves === null ? "not_checked" : String(e.baseReserves)]);
+      return out;
+    }
     default:
       return assertNever(e);
   }
