@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -36,19 +39,24 @@ describe("page source rules", () => {
   it("never writes HTML from data", () => expect(sources).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/));
   it("has no dynamic code", () => expect(sources).not.toMatch(/\beval\(|new Function/));
   it("makes no network calls of its own", () => expect(sources).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/));
-  it("the page allows exactly the configured snapshot origin, or nothing at all", () => {
-    const html = read("../static/index.html");
-    const meta = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/);
+  it("keeps scripts local and only allows connections to the configured snapshot origin", () => {
+    const html = read("../static/index.html").replace(/<!--[\s\S]*?-->/g, "");
+    const meta = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i);
     expect(meta).not.toBeNull();
-    const directive = (meta?.[1] ?? "")
+    const directives = (meta?.[1] ?? "")
       .split(";")
-      .map((d) => d.trim())
-      .find((d) => d.startsWith("connect-src"));
-    if (isConfigured(PLAYGROUND_SNAPSHOT)) {
-      expect(directive).toBe(`connect-src ${new URL(PLAYGROUND_SNAPSHOT.url).origin}`);
-    } else {
-      expect(directive).toBe("connect-src 'none'");
-    }
+      .map((d) => d.trim().replace(/\s+/g, " "))
+      .filter(Boolean);
+    const origin = isConfigured(PLAYGROUND_SNAPSHOT) ? new URL(PLAYGROUND_SNAPSHOT.url).origin : "'none'";
+    expect(directives.sort()).toEqual([
+      "base-uri 'none'",
+      `connect-src ${origin}`,
+      "default-src 'none'",
+      "form-action 'none'",
+      "img-src 'self' data:",
+      "script-src 'self'",
+      "style-src 'self'",
+    ]);
   });
   it("the page has no visible text of its own", () => {
     const html = read("../static/index.html");
@@ -57,4 +65,32 @@ describe("page source rules", () => {
     const text = [...body.matchAll(/>([^<>]*)</g)].map((m) => (m[1] ?? "").trim()).filter((t) => t !== "");
     expect(text).toEqual(["SoroSentinel"]);
   });
+});
+
+describe("built bundle", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const dist = fileURLToPath(new URL("../dist/", import.meta.url));
+  // Only links a person can click: the project's own repo and the methodology site.
+  const ALLOWED = ["https://github.com/SoroSentinel/Sorosentinel-guard", "https://sorosentinel.github.io/Sorosentinel-intel/"];
+
+  const build = () => {
+    const run = spawnSync(process.execPath, ["scripts/build.mjs"], { cwd: root, encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+  };
+  const files = () => readdirSync(dist).sort();
+  const digest = () => files().map((f) => `${f} ${createHash("sha256").update(readFileSync(dist + f, "utf8")).digest("hex")}`);
+
+  it("gives the same bytes on every build", () => {
+    build();
+    const first = digest();
+    build();
+    expect(digest()).toEqual(first);
+  }, 60_000);
+
+  it("holds no http or https URL outside the allowed links", () => {
+    build();
+    const urls = files().flatMap((f) => readFileSync(dist + f, "utf8").match(/https?:\/\/[^\s"'`)<>\\]+/g) ?? []);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.filter((u) => !ALLOWED.some((a) => u === a || u.startsWith(`${a}/`) || u.startsWith(`${a}#`)))).toEqual([]);
+  }, 60_000);
 });

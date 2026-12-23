@@ -54,6 +54,20 @@ describe("examples show what they claim", () => {
     expect(out.view.status).toBe("partial");
   });
 
+  it("a fee bump lists the outer fee payer, the inner sender and the receiver as separate accounts", async () => {
+    const out = await run(example("feeBump").text());
+    expect(out.kind).toBe("result");
+    if (out.kind !== "result") return;
+    const byAccount = new Map(out.view.effects.map((e) => [e.account, e]));
+    expect(byAccount.size).toBe(3);
+    // Outer fee source, inner transaction source, and the payment destination (fee_bump fixture).
+    expect(byAccount.get("GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP")?.worst).toBe("-0.00004 XLM");
+    expect(byAccount.get("GCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR")?.worst).toBe("-1 XLM");
+    expect(byAccount.get(PAYMENT_DESTINATION)?.worst).toBe("+1 XLM");
+    // The hash shown is the fee bump envelope's, not the inner transaction's.
+    expect(out.view.txHash).toBe("0cbdf0dc6ac1b06c17b28690ab446b5405a077a8e4c88da4f224ff843bc505ee");
+  });
+
   it("a cut-off paste is unanalyzable, never a clean result", async () => {
     const out = await run(example("truncated").text());
     expect(out.kind === "result" && out.view.status).toBe("unanalyzable");

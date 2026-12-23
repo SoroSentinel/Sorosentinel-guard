@@ -1,5 +1,5 @@
-# Optional real-browser check: serves dist/, clicks every example in light and
-# dark mode and on a phone viewport, and asserts no console errors and no
+# Optional real-browser check: serves dist/, checks every example at 320px
+# in light and dark mode, and asserts no console errors and no
 # request beyond the page's own files. Needs Python Playwright:
 #   pip install playwright && playwright install chromium
 #   python3 packages/playground/scripts/browser-check.py packages/playground/dist <screenshot dir>
@@ -11,25 +11,56 @@ H.log_message = lambda *a: None
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{port}/"
+RESULT_READY = "document.querySelector('#result').dataset.status !== 'idle' && !document.querySelector('#check').disabled"
 fails = []
 def ok(c, m):
     print(("ok   " if c else "FAIL ") + m)
     if not c: fails.append(m)
+
+def check_narrow(page, scheme, expected_count):
+    page.goto(url)
+    ok(page.evaluate(f"matchMedia('(prefers-color-scheme: {scheme})').matches"), f"[{scheme} 320px] color scheme")
+    buttons = page.locator("button[data-example]")
+    buttons.first.wait_for()
+    presets = buttons.all()
+    ok(len(presets) == expected_count, f"[{scheme} 320px] {len(presets)} example buttons")
+    for button in presets:
+        ex = button.get_attribute("data-example")
+        button.click()
+        page.wait_for_function(RESULT_READY)
+        label = f"[{scheme} 320px] {ex}"
+        # Mobile Chromium can widen innerWidth to fit overflowing content.
+        width, scroll = page.evaluate("[window.innerWidth, document.documentElement.scrollWidth]")
+        ok(width == 320 and scroll <= width, f"{label}: scrollWidth={scroll}, innerWidth={width}")
+        visible = page.locator("#result").evaluate("""result => {
+            const text = [...result.querySelectorAll('*')].filter(el =>
+                [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.data.trim()));
+            return text.length > 0 && text.every(el => {
+                const panel = el.closest('.banner, #result');
+                const color = getComputedStyle(el).color;
+                return el.checkVisibility({opacityProperty: true, visibilityProperty: true})
+                    && color !== 'rgba(0, 0, 0, 0)' && color !== getComputedStyle(panel).backgroundColor;
+            });
+        }""")
+        ok(visible, f"{label}: result text visible")
+
 with sync_playwright() as p:
     b = p.chromium.launch()
     for scheme in ["light", "dark"]:
         pg = b.new_page(viewport={"width": 1280, "height": 900}, color_scheme=scheme)
         errors, requests = [], []
-        pg.on("console", lambda m: m.type == "error" and errors.append(m.text))
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.on("request", lambda r: requests.append(r.url))
+        phone = b.new_page(viewport={"width": 320, "height": 844}, is_mobile=True, color_scheme=scheme)
+        for page in (pg, phone):
+            page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("request", lambda r: requests.append(r.url))
         pg.goto(url); pg.wait_for_selector("button[data-example]")
         ok(pg.locator("#heading").inner_text().startswith("Check a Stellar"), f"[{scheme}] heading rendered")
-        n = pg.locator("button[data-example]").count(); ok(n == 11, f"[{scheme}] {n} example buttons")
+        n = pg.locator("button[data-example]").count(); ok(n == 12, f"[{scheme}] {n} example buttons")
         if scheme == "light": pg.screenshot(path=f"{out}/01-idle.png", full_page=True)
-        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None)]:
+        for ex, expect in [("buried","G-SIGNER-ADDED"),("lookalike","LOOKALIKE"),("secret",None),("truncated",None),("payment",None),("otherSource",None),("sep7","example.org"),("address",None),("feeBump",None)]:
             pg.click(f"button[data-example={ex}]")
-            pg.wait_for_function("document.querySelector('#result').dataset.status !== 'idle' && !document.querySelector('#check').disabled")
+            pg.wait_for_function(RESULT_READY)
             st = pg.locator("#result").get_attribute("data-status"); txt = pg.locator("#result").inner_text()
             ok(len(txt) > 40, f"[{scheme}] {ex}: status={st}, {len(txt)} chars")
             if expect: ok(expect in txt, f"[{scheme}] {ex}: shows {expect}")
@@ -45,12 +76,15 @@ with sync_playwright() as p:
         pg2.wait_for_function("document.querySelector('#result').dataset.status === 'findings'")
         ok("G-SIGNER-ADDED" in pg2.locator("#result").inner_text(), f"[{scheme}] share link reproduces the check")
         pg2.close()
+        check_narrow(phone, scheme, n)
+        phone.close()
         ok(not errors, f"[{scheme}] no console errors {errors[:2]}")
         ok(all(r.startswith(url) for r in requests), f"[{scheme}] only same-origin requests ({len(requests)})")
         pg.close()
     m = b.new_page(viewport={"width": 390, "height": 844}, is_mobile=True)
     m.goto(url); m.click("button[data-example=buried]"); m.wait_for_function("document.querySelector('#result').dataset.status === 'findings'")
-    ow = m.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"); ok(ow, "mobile: no horizontal overflow")
+    ow = m.evaluate("document.documentElement.scrollWidth <= window.innerWidth"); ok(ow, "mobile: no horizontal overflow")
     m.screenshot(path=f"{out}/04-mobile.png", full_page=True)
     b.close()
 print("FAILURES:", len(fails))
+sys.exit(1 if fails else 0)
