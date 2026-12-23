@@ -112,6 +112,9 @@ function run(req: RunRequest): Promise<RunOutcome> {
       if (status === 0) finish({ ok: true, status: 0, stdout: new TextDecoder().decode(concat(outChunks, outBytes)) });
       else finish({ ok: false, reason: "failed", status, stderr: new TextDecoder().decode(concat(errChunks, Math.min(errBytes, MAX_STDERR_BYTES))) });
     });
+    // A child may exit or close stdin before reading it all; its exit status is
+    // the result, so an unhandled EPIPE must not end this process.
+    child.stdin.on("error", () => undefined);
     child.stdin.write(req.stdin);
     child.stdin.end();
   });
@@ -143,7 +146,17 @@ const io: Io = {
     process.on("SIGINT", handler);
     process.on("SIGTERM", handler);
   },
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms, signal) =>
+    new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      // A pending timer would keep the process alive after `watch` was stopped.
+      const timer = setTimeout(done, ms);
+      signal?.addEventListener("abort", done);
+    }),
   out: (t) => void process.stdout.write(t),
   err: (t) => void process.stderr.write(t),
   now: () => new Date(),

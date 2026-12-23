@@ -430,6 +430,24 @@ describe("sorosentinel watch", () => {
     lint(out);
   });
 
+  it("stops during the wait between polls when the process is told to stop", async () => {
+    const p = poller([{ ledger: 100, account: accountEntry(ACCOUNT) }]);
+    let stop = (): void => undefined;
+    const r = await run(argv(), {
+      fetch: p.fetch,
+      onStop: (handler) => {
+        stop = handler;
+      },
+      writeFile: () => true,
+      sleep: () => {
+        queueMicrotask(stop);
+        return new Promise<void>(() => undefined);
+      },
+    });
+    expect(r.code).toBe(EXIT.noIssues);
+    expect(p.polls()).toBe(1);
+  });
+
   it("stops cleanly on AbortSignal even while sleeping between polls", async () => {
     const controller = new AbortController();
     const p = poller([{ ledger: 100, account: accountEntry(ACCOUNT) }]);
