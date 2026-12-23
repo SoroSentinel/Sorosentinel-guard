@@ -8,7 +8,6 @@ import { STATUS_LABEL, STATUS_NOTE } from "@sorosentinel/cli";
 import { renderResult } from "../src/browser/render.ts";
 import { preparePending, readPending } from "../src/pending.ts";
 import { inspect } from "../src/inspect.ts";
-import { renderResult } from "../src/browser/render.ts";
 import { T } from "../src/strings.ts";
 import type { FindingView, ResultView } from "../src/view.ts";
 import { asOf, authEntry, envelope, noFetch, settings } from "./helpers.ts";
