@@ -29,6 +29,9 @@ export const P = {
   snapshotToggleHelp:
     "Downloads Intel's signed list of flagged accounts, assets and contracts, once per check, and verifies its signature against a key pinned in this page. Off by default; without it, counterparties are not looked up.",
   snapshotUnavailable: "Not available yet: Intel has not published its snapshot signing key.",
+  authEntryToggle: "Read the input as a Soroban authorization entry",
+  authEntryHelp:
+    "Authorization entries are recognised automatically. Turn this on to read the input only as an authorization entry: anything that does not decode as one is reported as unanalyzable, never as a clean result.",
   /**
    * One line per snapshot state (`describeSnapshot` in run.ts). {count} and {time}
    * are filled from the verified snapshot's own metadata. Every line says what was
@@ -46,6 +49,13 @@ export const P = {
   },
   emptyResult: "Pick an example or paste a transaction, then choose Check.",
   working: "Checking…",
+  resultLabel: "Result",
+  /** Spoken by the status region when a check ends. `{…}` marks the values filled in. */
+  announce: {
+    transaction: "Check finished. Status: {status}. Findings: {findings}. Operations: {operations}.",
+    authEntry: "Check finished. Status: {status}. Findings: {findings}. This is an authorization entry, not a transaction.",
+    failure: "The check could not run. The reason is in the result panel.",
+  },
   shareNote: "The link in your address bar now reproduces this check. The transaction is in the part after #, which browsers never send to a server.",
   noSnapshot: {
     title: "Offline: no Intel snapshot",

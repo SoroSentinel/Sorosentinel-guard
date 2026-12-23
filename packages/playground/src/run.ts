@@ -36,8 +36,16 @@ export type SnapshotUi =
 export type SnapshotErrorReason = "download" | "verification" | "unavailable";
 
 export type PlaygroundOutcome =
-  | { readonly kind: "result"; readonly view: ResultView; readonly rawDetails: TechnicalDetailsView; readonly shareable: boolean; readonly snapshot: SnapshotUi }
-  | { readonly kind: "failure"; readonly view: FailureView; readonly shareable: false };
+  | {
+      readonly kind: "result";
+      readonly view: ResultView;
+      readonly rawDetails: TechnicalDetailsView | null;
+      readonly shareable: boolean;
+      readonly snapshot: SnapshotUi;
+      /** One short sentence for the status region; the full result is read by moving focus to it. */
+      readonly announcement: string;
+    }
+  | { readonly kind: "failure"; readonly view: FailureView; readonly shareable: false; readonly announcement: string };
 
 export interface PlaygroundRequest {
   readonly text: string;
@@ -46,6 +54,8 @@ export interface PlaygroundRequest {
   readonly now: Date;
   /** The "Use Intel's signed snapshot" toggle; ignored unless a pin is configured. */
   readonly useSnapshot?: boolean;
+  /** The "read as an authorization entry" toggle. Off, an entry is still recognised automatically. */
+  readonly authEntry?: boolean;
 }
 
 export interface PlaygroundDeps {
@@ -88,7 +98,7 @@ export function detectSecretKey(text: string): FailureView | null {
 export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps = {}): Promise<PlaygroundOutcome> {
   const secretWarning = detectSecretKey(req.text);
   if (secretWarning !== null) {
-    return { kind: "failure", view: secretWarning, shareable: false };
+    return { kind: "failure", view: secretWarning, shareable: false, announcement: P.announce.failure };
   }
   const config = deps.config === undefined ? PLAYGROUND_SNAPSHOT : deps.config;
   const active = req.useSnapshot === true && isConfigured(config) ? config : null;
@@ -99,18 +109,38 @@ export async function runPlayground(req: PlaygroundRequest, deps: PlaygroundDeps
   };
   const book = req.bookText.trim() === "" ? null : parseBookText(req.bookText);
   const outcome = await inspect(
-    { text: req.text, settings, pins: active === null ? {} : pinsFor(active), book, now: req.now },
+    {
+      text: req.text,
+      settings,
+      pins: active === null ? {} : pinsFor(active),
+      book,
+      now: req.now,
+      ...(req.authEntry === true ? { expect: "auth_entry" as const } : {}),
+    },
     active === null
       ? { fetch: NO_NETWORK, online: false, permitted: false }
       : { fetch: deps.fetch ?? globalThis.fetch, online: true, permitted: true },
   );
   if (outcome.failure !== null || outcome.view === null) {
     const failure = outcome.failure ?? { code: "unexpected", message: "", note: null };
-    return { kind: "failure", view: failureView(failure), shareable: false };
+    return { kind: "failure", view: failureView(failure), shareable: false, announcement: P.announce.failure };
   }
   const view = forPlayground(outcome.view, book !== null);
   const snapshot = active === null ? OFF : snapshotUi(outcome.view, outcome.load.snapshot?.text ?? null);
-  return { kind: "result", view, rawDetails: buildTechnicalDetails(outcome.run, view), shareable: isShareable(req.text), snapshot };
+  return { kind: "result", view, rawDetails: buildTechnicalDetails(outcome.run, view), shareable: isShareable(req.text), snapshot, announcement: announceResult(view) };
+}
+
+function fill(template: string, values: Readonly<Record<string, string>>): string {
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
+}
+
+/**
+ * The sentence the status region speaks when a check ends: the status label the
+ * result itself shows, and the counts, never a judgement of its own.
+ */
+export function announceResult(view: ResultView): string {
+  const values = { status: view.statusLabel, findings: String(view.findings.length), operations: String(view.operations) };
+  return fill(view.kind === "transaction" ? P.announce.transaction : P.announce.authEntry, values);
 }
 
 const OFF: SnapshotUi = { state: "off" };
@@ -204,7 +234,8 @@ function forPlayground(view: ResultView, bookGiven: boolean): ResultView {
  * operation count the result view already showed. Fees stay integer stroops
  * (`bigint`, never floating point) and are only formatted for display.
  */
-export function buildTechnicalDetails(run: CheckRun | null, view: ResultView): TechnicalDetailsView {
+export function buildTechnicalDetails(run: CheckRun | null, view: ResultView): TechnicalDetailsView | null {
+  if (view.kind !== "transaction") return null;
   const tx = run?.tx ?? null;
   const feeBumpFee = tx?.feeBumpFee;
   const feeStroops = feeBumpFee === undefined ? parseStroops(tx?.fee) : parseStroops(feeBumpFee);

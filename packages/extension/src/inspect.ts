@@ -30,6 +30,11 @@ export interface InspectRequest {
   /** The stored book, or null when it could not be read. */
   readonly book: ParsedBook | null;
   readonly now: Date;
+  /**
+   * `auto` (the default) tries an envelope, then an authorization entry. `auth_entry` reads the
+   * input only as an authorization entry, so anything that does not decode as one is `unanalyzable`.
+   */
+  readonly expect?: "auto" | "auth_entry";
 }
 
 export interface InspectFailure {
@@ -79,6 +84,7 @@ export async function inspect(req: InspectRequest, deps: SnapshotDeps): Promise<
             },
       book,
       fetch: deps.fetch,
+      ...(req.expect === undefined ? {} : { expect: req.expect }),
     });
     return {
       run,
