@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@sorosentinel/guard-core": "workspace:*",
-    "@stellar/stellar-sdk": "17.4.0"
+    "@stellar/stellar-sdk": "17.5.0"
   },
   "devDependencies": {
     "rolldown": "1.4.0",
