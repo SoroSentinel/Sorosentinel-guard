@@ -3,9 +3,9 @@
 import { parseArgs } from "node:util";
 
 import { MAX_SIMULATION_TIMEOUT_MS } from "@sorosentinel/guard-core";
-import { EXIT, VERSION, checkEndpoint } from "@sorosentinel/cli";
+import { EXIT, VERSION } from "@sorosentinel/cli";
 
-import type { EndpointConfig, ServerConfig } from "./config.ts";
+import { resolveEndpoints, type EndpointConfig, type ServerConfig } from "./config.ts";
 import { errorResponse } from "./protocol.ts";
 import { createServer } from "./server.ts";
 import { T } from "./text.ts";
@@ -51,20 +51,13 @@ function startup(argv: readonly string[]): Startup {
   if (timeoutRaw !== undefined && (!/^\d+$/.test(timeoutRaw) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_SIMULATION_TIMEOUT_MS)) {
     throw new Error(T.badTimeout(1, MAX_SIMULATION_TIMEOUT_MS));
   }
+  const endpoints = resolveEndpoints({ rpc: str("rpc"), intel: str("intel") });
   return {
-    rpc: endpoint("--rpc", str("rpc"), T.badRpc),
-    intel: endpoint("--intel", str("intel"), T.badIntel),
+    ...endpoints,
     timeoutMs,
     help: values["help"] === true,
     version: values["version"] === true,
   };
-}
-
-function endpoint(flag: string, raw: string | undefined, message: string): EndpointConfig | null {
-  if (raw === undefined || raw.trim() === "") return null;
-  const checked = checkEndpoint(raw.trim());
-  if (!checked.ok) throw new Error(`${flag}: ${message}`);
-  return { url: checked.url, display: checked.display };
 }
 
 function write(line: string): void {

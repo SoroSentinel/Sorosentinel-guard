@@ -2,6 +2,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 
 import accountMerge from "../../../fixtures/tx/benign/account_merge.json" with { type: "json" };
 import paymentNative from "../../../fixtures/tx/benign/payment_native.json" with { type: "json" };
+import feeBump from "../../../fixtures/tx/hostile/fee_bump.json" with { type: "json" };
 import hashxSigner from "../../../fixtures/tx/hostile/hashx_signer.json" with { type: "json" };
 import memoRequired from "../../../fixtures/tx/hostile/memo_required_destination.json" with { type: "json" };
 import noTimeBounds from "../../../fixtures/tx/hostile/no_time_bounds.json" with { type: "json" };
@@ -55,6 +56,7 @@ export const EXAMPLES: readonly Example[] = [
   make("hashx", "tricky", () => hashxSigner.xdr),
   make("noExpiry", "tricky", () => noTimeBounds.xdr),
   make("noMemo", "tricky", () => memoRequired.xdr),
+  make("feeBump", "tricky", () => feeBump.xdr),
   make("truncated", "input", () => truncated.xdr),
   make("secret", "input", () => Keypair.random().secret()),
   make("address", "input", () => PAYMENT_DESTINATION),
