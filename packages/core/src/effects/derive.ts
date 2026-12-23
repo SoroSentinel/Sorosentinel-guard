@@ -23,7 +23,9 @@ const MAX_WEIGHT = 255;
  * createAccount, both path payments, the three offer operations,
  * createClaimableBalance, clawback) and account changes (changeTrust,
  * setOptions, accountMerge, clawbackClaimableBalance,
- * claimClaimableBalance, revokeSponsorship, liquidityPoolDeposit). With `contract`, the effects of the
+ * claimClaimableBalance, revokeSponsorship, liquidityPoolDeposit,
+ * liquidityPoolWithdraw, begin/endSponsoringFutureReserves,
+ * setTrustLineFlags). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
  * `uncovered`, so callers can never mistake missing effects for none.
@@ -54,7 +56,32 @@ export function deriveEffects(input: AnalysisInput, contract?: ContractEffects):
     }
   });
 
+  for (const open of unmatchedSponsorships(input)) {
+    accountEffects.push({ kind: "sponsorship", operationIndex: open.index, account: open.account, change: "unclosed", sponsored: open.sponsored });
+  }
+  // The contract is operation order; the unclosed pass appends out of order, so a
+  // stable sort by operation index restores it (ties keep insertion order).
+  accountEffects.sort((a, b) => a.operationIndex - b.operationIndex);
+
   return { effects: aggregate(deltas), accountEffects, uncovered };
+}
+
+/**
+ * Begin/end sponsoring form a stack within one transaction (CAP-33): each begin is
+ * closed by a later end. Any begin still open at the end of the transaction is
+ * unclosed and is surfaced so a signer sees the dangling sponsorship.
+ */
+function unmatchedSponsorships(input: AnalysisInput): { index: number; account: string; sponsored: string }[] {
+  const open: { index: number; account: string; sponsored: string }[] = [];
+  input.operations.forEach((op, index) => {
+    if (op.body.type === "beginSponsoringFutureReserves") {
+      const source = input.tx.operations[index]?.source.account ?? input.tx.source.account;
+      open.push({ index, account: source, sponsored: accountId(op.body.beginSponsoringFutureReservesOp.sponsoredId) });
+    } else if (op.body.type === "endSponsoringFutureReserves") {
+      open.pop();
+    }
+  });
+  return open;
 }
 
 /**
@@ -181,14 +208,42 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
         },
       ]);
     }
+    case "beginSponsoringFutureReserves": {
+      // The source sponsors the reserves of `sponsoredId` until a matching end.
+      const op = body.beginSponsoringFutureReservesOp;
+      return changes([{ kind: "sponsorship", operationIndex: index, account: source, change: "begin", sponsored: accountId(op.sponsoredId) }]);
+    }
+    case "endSponsoringFutureReserves":
+      // The source (the sponsored account) ends the sponsorship block it is in.
+      return changes([{ kind: "sponsorship", operationIndex: index, account: source, change: "end", sponsored: null }]);
+    case "setTrustLineFlags": {
+      // The issuer (source) sets/clears flags on the trustor's trustline for one asset (PE3).
+      const op = body.setTrustLineFlagsOp;
+      return changes([
+        { kind: "trustline_flags", operationIndex: index, account: source, trustor: accountId(op.trustor), asset: assetKey(op.asset), set: op.setFlags, clear: op.clearFlags },
+      ]);
+    }
+    case "liquidityPoolWithdraw": {
+      // Burns exactly `amount` pool shares for at least minAmountA/minAmountB of the
+      // two pool assets. The pool's asset pair needs ledger data, so only the pool
+      // id, the share outflow and the minimum received bounds are derived.
+      const op = body.liquidityPoolWithdrawOp;
+      return changes([
+        {
+          kind: "pool_withdraw",
+          operationIndex: index,
+          account: source,
+          poolId: hex(op.liquidityPoolId.toBytes()),
+          sharesIn: positive(op.amount),
+          minAmountA: nonNegative(op.minAmountA),
+          minAmountB: nonNegative(op.minAmountB),
+        },
+      ]);
+    }
     case "allowTrust":
     case "inflation":
     case "manageData":
     case "bumpSequence":
-    case "beginSponsoringFutureReserves":
-    case "endSponsoringFutureReserves":
-    case "setTrustLineFlags":
-    case "liquidityPoolWithdraw":
     case "invokeHostFunction":
     case "extendFootprintTtl":
     case "restoreFootprint":
@@ -525,6 +580,13 @@ function poolPrice(price: xdr.Price): PoolPrice {
 function positive(amount: bigint): bigint {
   if (amount <= 0n) {
     throw new InvalidOperation("non-positive amount");
+  }
+  return amount;
+}
+
+function nonNegative(amount: bigint): bigint {
+  if (amount < 0n) {
+    throw new InvalidOperation("negative amount");
   }
   return amount;
 }
