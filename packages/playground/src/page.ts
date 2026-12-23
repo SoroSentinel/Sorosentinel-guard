@@ -31,6 +31,9 @@ const ui = {
   snapshot: byId<HTMLInputElement>("snapshot"),
   snapshotLabel: byId("snapshot-label"),
   snapshotHelp: byId("snapshot-help"),
+  authEntry: byId<HTMLInputElement>("auth-entry"),
+  authEntryLabel: byId("auth-entry-label"),
+  authEntryHelp: byId("auth-entry-help"),
   bookSummary: byId("book-summary"),
   bookHelp: byId("book-help"),
   book: byId<HTMLTextAreaElement>("book"),
@@ -59,6 +62,9 @@ function applyText(): void {
   const snapshotReady = isConfigured(PLAYGROUND_SNAPSHOT);
   ui.snapshot.disabled = !snapshotReady;
   ui.snapshotHelp.textContent = snapshotReady ? P.snapshotToggleHelp : P.snapshotUnavailable;
+  ui.authEntryLabel.textContent = P.authEntryToggle;
+  ui.authEntryHelp.textContent = P.authEntryHelp;
+  ui.result.setAttribute("aria-label", P.resultLabel);
   ui.bookSummary.textContent = P.bookSummary;
   ui.bookHelp.textContent = P.bookHelp;
   ui.book.placeholder = P.bookPlaceholder;
@@ -155,19 +161,23 @@ async function check(): Promise<void> {
       bookText: ui.book.value,
       now: new Date(),
       useSnapshot: ui.snapshot.checked,
+      authEntry: ui.authEntry.checked,
     });
     if (ticket !== running) return;
+    ui.status.textContent = outcome.announcement;
     if (outcome.kind === "failure") {
       renderFailure(ui.result, outcome.view);
       ui.result.dataset["status"] = "failure";
       clearHash();
     } else {
       renderResult(ui.result, outcome.view);
-      // The technical panel sits above the attribution footer, which stays last.
-      const technicalPanel = buildTechnicalDetailsElement(outcome.rawDetails);
-      const attribution = ui.result.querySelector(".attribution");
-      if (attribution !== null) ui.result.insertBefore(technicalPanel, attribution);
-      else ui.result.append(technicalPanel);
+      if (outcome.rawDetails !== null) {
+        // The technical panel sits above the attribution footer, which stays last.
+        const technicalPanel = buildTechnicalDetailsElement(outcome.rawDetails);
+        const attribution = ui.result.querySelector(".attribution");
+        if (attribution !== null) ui.result.insertBefore(technicalPanel, attribution);
+        else ui.result.append(technicalPanel);
+      }
       // Offline, a result with findings is still `partial`; colour by what was found.
       ui.result.dataset["status"] = outcome.view.findings.length > 0 || (outcome.view.book?.lookalikes ?? 0) > 0 ? "findings" : outcome.view.status;
       const hash = encodeShare(ui.input.value, network);
@@ -183,11 +193,11 @@ async function check(): Promise<void> {
     if (ticket !== running) return;
     ui.result.replaceChildren(node("div", P.unexpected, "banner"));
     ui.result.dataset["status"] = "failure";
+    ui.status.textContent = P.announce.failure;
     clearHash();
   } finally {
     if (ticket === running) {
       ui.check.disabled = false;
-      ui.status.textContent = "";
       ui.result.focus({ preventScroll: true });
       if (window.matchMedia("(max-width: 900px)").matches) ui.result.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -219,6 +229,7 @@ ui.input.addEventListener("input", () => {
   clearHash();
   renderFailure(ui.result, warning);
   ui.result.dataset["status"] = "failure";
+  ui.status.textContent = P.announce.failure;
   ui.share.hidden = true;
 });
 ui.input.addEventListener("keydown", (event) => {

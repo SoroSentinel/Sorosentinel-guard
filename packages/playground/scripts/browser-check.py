@@ -3,7 +3,7 @@
 # request beyond the page's own files. Needs Python Playwright:
 #   pip install playwright && playwright install chromium
 #   python3 packages/playground/scripts/browser-check.py packages/playground/dist <screenshot dir>
-import sys, http.server, threading, functools, re
+import sys, http.server, threading, functools, re, json, os
 from playwright.sync_api import sync_playwright
 dist, out = sys.argv[1], sys.argv[2]
 H = functools.partial(http.server.SimpleHTTPRequestHandler, directory=dist)
@@ -12,6 +12,11 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); port = srv.server_ad
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{port}/"
 RESULT_READY = "document.querySelector('#result').dataset.status !== 'idle' && !document.querySelector('#check').disabled"
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = os.path.join(HERE, "..", "..", "..", "fixtures", "auth_entry")
+def auth_fixture(name):
+    with open(os.path.join(FIXTURES, name + ".json"), encoding="utf-8") as f:
+        return json.load(f)
 fails = []
 def ok(c, m):
     print(("ok   " if c else "FAIL ") + m)
@@ -33,8 +38,10 @@ def check_narrow(page, scheme, expected_count):
         width, scroll = page.evaluate("[window.innerWidth, document.documentElement.scrollWidth]")
         ok(width == 320 and scroll <= width, f"{label}: scrollWidth={scroll}, innerWidth={width}")
         visible = page.locator("#result").evaluate("""result => {
+            // Text inside a collapsed <details> is hidden on purpose; check_details covers it open.
             const text = [...result.querySelectorAll('*')].filter(el =>
-                [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.data.trim()));
+                [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.data.trim())
+                && (el.tagName === 'SUMMARY' || !el.closest('details:not([open])')));
             return text.length > 0 && text.every(el => {
                 const panel = el.closest('.banner, #result');
                 const color = getComputedStyle(el).color;
@@ -43,6 +50,66 @@ def check_narrow(page, scheme, expected_count):
             });
         }""")
         ok(visible, f"{label}: result text visible")
+
+def check_a11y(page, scheme):
+    """#234: ARIA live status, a labelled result region that takes focus, and a visible focus ring everywhere."""
+    page.goto(url); page.wait_for_selector("button[data-example]")
+    status = page.locator("#status")
+    ok(status.get_attribute("role") == "status" and status.get_attribute("aria-live") == "polite",
+       f"[{scheme}] #status is a polite live region")
+    result = page.locator("#result")
+    ok(result.get_attribute("role") == "region" and bool(result.get_attribute("aria-label")),
+       f"[{scheme}] #result is a labelled region")
+    ok(page.locator("[aria-live]").count() == 1, f"[{scheme}] exactly one live region, so a result is not read twice")
+
+    page.locator("button[data-example=payment]").focus(); page.keyboard.press("Enter")
+    page.wait_for_function(RESULT_READY)
+    ok(page.evaluate("document.activeElement && document.activeElement.id") == "result",
+       f"[{scheme}] focus moves to the result after a keyboard-chosen example")
+    announced = status.inner_text()
+    ok(announced.startswith("Check finished.") and "Operations: 1" in announced, f"[{scheme}] status announces the check: {announced!r}")
+    page.locator("button[data-example=address]").click(); page.wait_for_function(RESULT_READY)
+    ok(status.inner_text().startswith("The check could not run."), f"[{scheme}] status announces a check that could not run")
+    ok(page.evaluate("document.activeElement.id") == "result", f"[{scheme}] focus also moves to a failure")
+
+    page.goto(url); page.wait_for_selector("button[data-example]")
+    seen, stops = set(), []
+    for _ in range(80):
+        page.keyboard.press("Tab")
+        info = page.evaluate("""() => {
+            const el = document.activeElement;
+            if (!el || el === document.body) return null;
+            const cs = getComputedStyle(el);
+            const key = el.id || el.dataset.example || el.tagName + ':' + (el.textContent || '').slice(0, 20);
+            return {key, tag: el.tagName, style: cs.outlineStyle, width: parseFloat(cs.outlineWidth), color: cs.outlineColor};
+        }""")
+        if info is None or info["key"] in seen: break
+        seen.add(info["key"]); stops.append(info)
+    bad = [s["key"] for s in stops if s["style"] == "none" or s["width"] < 2 or s["color"] in ("rgba(0, 0, 0, 0)", "transparent")]
+    ok(len(stops) >= 18 and not bad, f"[{scheme}] {len(stops)} tab stops, every one with a visible focus ring {bad}")
+    ok({"TEXTAREA", "SELECT", "BUTTON", "INPUT", "SUMMARY", "A"} <= {s["tag"] for s in stops},
+       f"[{scheme}] tab order reaches a textarea, select, button, checkbox, summary and link")
+    ok("auth-entry" in {s["key"] for s in stops}, f"[{scheme}] the authorization-entry toggle is keyboard reachable")
+
+def check_auth_entry(page, scheme):
+    """#237: the toggle, and that an entry reads as an entry while bad input is unanalyzable."""
+    good, bad = auth_fixture("benign/credential_address"), auth_fixture("hostile/truncated_xdr")
+    def run(xdr, net, toggle):
+        page.goto(url); page.wait_for_selector("button[data-example]")
+        page.fill("#input", xdr); page.select_option("#network", net)
+        if toggle: page.check("#auth-entry")
+        page.click("#check"); page.wait_for_function(RESULT_READY)
+        return page.locator("#result").inner_text()
+    ok(page.locator("#auth-entry").count() == 1, f"[{scheme}] the toggle exists")
+    off = run(good["xdr"], "testnet", False)
+    ok("GABAEAQC" in off and page.locator("#result details.technical-details").count() == 0,
+       f"[{scheme}] a benign entry is recognised without the toggle, with no transaction panel")
+    on = run(good["xdr"], "testnet", True)
+    ok("GABAEAQC" in on and "Unanalyzable" not in on, f"[{scheme}] a benign entry reads cleanly with the toggle on")
+    cut = run(bad["xdr"], "public", True)
+    ok("Unanalyzable" in cut, f"[{scheme}] a truncated entry is Unanalyzable with the toggle on")
+    tx = run(page.evaluate("document.querySelector('button[data-example=payment]').click(), document.querySelector('#input').value"), "input", True)
+    ok("Unanalyzable" in tx, f"[{scheme}] a transaction read as an authorization entry is Unanalyzable")
 
 with sync_playwright() as p:
     b = p.chromium.launch()
@@ -97,6 +164,8 @@ with sync_playwright() as p:
         pg2.wait_for_function("document.querySelector('#result').dataset.status === 'findings'")
         ok("G-SIGNER-ADDED" in pg2.locator("#result").inner_text(), f"[{scheme}] share link reproduces the check")
         pg2.close()
+        check_a11y(pg, scheme)
+        check_auth_entry(pg, scheme)
         check_narrow(phone, scheme, n)
         phone.close()
         ok(not errors, f"[{scheme}] no console errors {errors[:2]}")

@@ -134,8 +134,12 @@ select {
 textarea:focus-visible,
 select:focus-visible,
 button:focus-visible,
+input:focus-visible,
+/* The install command scrolls, so browsers make it keyboard-focusable. */
+code:focus-visible,
 summary:focus-visible,
-a:focus-visible {
+a:focus-visible,
+#result:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -251,6 +255,41 @@ button.example span {
   padding: 4px 18px 16px;
   min-height: 120px;
   outline: none;
+  overflow-wrap: anywhere;
+}
+
+/* Raw technical details: a native <details>, collapsed until asked for. */
+.technical-details {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.technical-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.technical-list {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+}
+
+.technical-list .pair {
+  display: grid;
+  gap: 2px;
+}
+
+.technical-list dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.technical-list dd {
+  margin: 0;
+  font: 13px/1.45 var(--mono);
   overflow-wrap: anywhere;
 }
 
