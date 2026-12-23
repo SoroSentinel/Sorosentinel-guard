@@ -309,6 +309,76 @@ describe("sorosentinel allowances", () => {
     lint(log(r));
   });
 
+  it("asks for three-topic and Stellar Asset Contract four-topic approve events", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    const sac = event(TOKEN, 30, SPENDER, 4n, 0) as { topic: string[] };
+    sac.topic.push(xdr.ScVal.scvString("USDC:G").toXDR("base64"));
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC], {
+      fetch: env({ rpc: { calls, sim: () => simAmount(4n), events: [sac] } }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(doc.rows.map((x) => x.token)).toEqual([TOKEN]);
+    const filters = calls.find((c) => c.method === "getEvents")?.params["filters"] as { topics: string[][] }[];
+    const approve = xdr.ScVal.scvSymbol("approve").toXDR("base64");
+    const owner = new Address(ACCOUNT).toScVal().toXDR("base64");
+    expect(filters[0]?.topics).toEqual([[approve, owner, "*"], [approve, owner, "*", "*"]]);
+  });
+
+  it("keeps paging past empty pages until the cursor reaches the latest ledger", async () => {
+    const cursorAt = (ledger: number): string => `${String((BigInt(ledger) << 32n) | 4294967295n).padStart(19, "0")}-4294967295`;
+    const cursors: unknown[] = [];
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC], {
+      fetch: env({
+        rpc: {
+          sim: () => simAmount(4n),
+          events: (params) => {
+            const cursor = (params["pagination"] as Record<string, unknown>)["cursor"];
+            cursors.push(cursor);
+            if (cursor === undefined) return { events: [], latestLedger: 42, cursor: cursorAt(15) };
+            if (cursor === cursorAt(15)) return { events: [], latestLedger: 42, cursor: cursorAt(30) };
+            return { events: [event(TOKEN, 40, SPENDER, 4n, 0)], latestLedger: 42, cursor: cursorAt(42) };
+          },
+        },
+      }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(cursors).toEqual([undefined, cursorAt(15), cursorAt(30)]);
+    expect(doc.rows).toHaveLength(1);
+    expect(doc.coverage).toMatchObject({ toLedger: 42 });
+    expect(doc.notChecked).not.toContain("NC-EVENT-CAP");
+  });
+
+  it("restarts from the new oldest ledger when the node's window moved between calls", async () => {
+    let oldest = 5;
+    const health = { status: "healthy", latestLedger: 42, get oldestLedger() { return oldest++; }, ledgerRetentionWindow: 37 };
+    const starts: unknown[] = [];
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC], {
+      fetch: env({
+        rpc: {
+          health,
+          events: (params) => {
+            starts.push(params["startLedger"]);
+            if (params["startLedger"] === 5) throw new Error("startLedger must be within the ledger range");
+            return { events: [], latestLedger: 42 };
+          },
+        },
+      }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(starts).toEqual([5, 6]);
+    expect(doc.coverage.fromLedger).toBe(6);
+  });
+
+  it("reports how far it got when the cursor stops moving", async () => {
+    const stuck = `${String(BigInt(15) << 32n)}-1`;
+    const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC], {
+      fetch: env({ rpc: { events: () => ({ events: [], latestLedger: 42, cursor: stuck }) } }),
+    });
+    const doc = JSON.parse(r.out) as Doc;
+    expect(doc.coverage).toMatchObject({ toLedger: 15, complete: false });
+    expect(doc.notChecked).toContain("NC-EVENT-CAP");
+  });
+
   it("reads approve events whose data uses the SEP-41 map form", async () => {
     const r = await run(["allowances", ACCOUNT, "--json", "--rpc", RPC, "--intel", INTEL], {
       fetch: env({ intel: "down", rpc: { events: [mapEvent(TOKEN, 30, SPENDER, 7n, 0)] } }),

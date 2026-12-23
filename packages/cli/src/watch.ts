@@ -126,7 +126,7 @@ export interface WatchRequest {
   readFile: (path: string, maxBytes: number) => ReadResult;
   writeFile: ((path: string, text: string) => boolean) | null;
   run: ((req: { command: string; args: readonly string[]; stdin: Uint8Array; timeoutMs: number }) => Promise<RunOutcome>) | null;
-  sleep: (ms: number) => Promise<void>;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   now: () => Date;
   out: (text: string) => void;
   control: { stopped: boolean };
@@ -201,13 +201,13 @@ export async function runWatch(req: WatchRequest): Promise<number> {
   return EXIT.noIssues;
 }
 
-function sleepUntilStopped(sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortSignal): Promise<void> {
+function sleepUntilStopped(sleep: WatchRequest["sleep"], ms: number, signal?: AbortSignal): Promise<void> {
   if (signal === undefined) return sleep(ms);
   if (signal.aborted) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const onAbort = (): void => resolve();
     signal.addEventListener("abort", onAbort, { once: true });
-    void sleep(ms).then(() => {
+    void sleep(ms, signal).then(() => {
       signal.removeEventListener("abort", onAbort);
       resolve();
     });

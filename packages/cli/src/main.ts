@@ -530,8 +530,11 @@ async function watch(io: Io, values: Values, positionals: string[]): Promise<num
   const statePath = typeof values["state"] === "string" ? values["state"] : defaultStatePath(io, networkName(network.passphrase), address.normalized);
   const assets = Array.isArray(values["asset"]) ? (values["asset"] as string[]) : [];
   const control = { stopped: false };
+  const stop = new AbortController();
   io.onStop?.(() => {
     control.stopped = true;
+    // Ends the wait between polls, so Ctrl-C does not hang for up to `--every`.
+    stop.abort();
   });
 
   return runWatch({
@@ -553,6 +556,7 @@ async function watch(io: Io, values: Values, positionals: string[]): Promise<num
     now: io.now,
     out: io.out,
     control,
+    signal: stop.signal,
   });
 }
 

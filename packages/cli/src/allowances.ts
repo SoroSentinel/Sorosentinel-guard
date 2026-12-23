@@ -21,7 +21,10 @@ export const MAX_ROWS = 200;
 const MAX_INTEL_BYTES = 1024 * 1024;
 const MAX_EVENTS = 2_000;
 const EVENTS_PAGE = 200;
-const EVENTS_PAGES = 10;
+// RPC scans about 10,000 ledgers per getEvents call, so a full 120,960-ledger
+// window takes at least 13 calls even when nothing matches.
+const EVENTS_PAGES = 50;
+const WINDOW_RETRIES = 3;
 // Stellar RPC keeps a node-configured, ledger-denominated event window (stock
 // default 120,960 ledgers). The window in force is read per run from
 // getHealth's oldestLedger, never assumed from a ledger cadence.
@@ -325,25 +328,36 @@ interface RawEvent {
 async function readEvents(rpc: RpcConfig, account: string, latestLedger: number): Promise<EventsRead> {
   // getEvents errors when startLedger predates the node's retained window, so
   // ask getHealth for the oldest ledger actually held and start there.
-  const health = await callRpc(rpc, "getHealth", {}, MAX_SIMULATION_RESPONSE_BYTES);
-  if (!health.ok) return { ok: false };
-  const oldestLedger = numberField(health.result, "oldestLedger");
-  if (oldestLedger === null || oldestLedger < 1 || oldestLedger > latestLedger) return { ok: false };
-  const from = oldestLedger;
+  const oldest = await oldestLedger(rpc, latestLedger);
+  if (oldest === null) return { ok: false };
+  let from = oldest;
   const owner = new Address(account).toScVal().toXDR("base64");
-  // Topic 0 is the event name, topic 1 the owner, topic 2 the spender.
+  const approve = xdr.ScVal.scvSymbol("approve").toXDR("base64");
+  // Topic 0 is the event name, topic 1 the owner, topic 2 the spender. A topic
+  // filter matches only events with exactly that many topics, and a Stellar
+  // Asset Contract appends the asset as a fourth, so both shapes are asked for.
   // getEvents: startLedger is inclusive and must be omitted once a cursor is
   // used; a cursor selects events strictly after the last one in the reply.
-  const filters = [{ type: "contract", topics: [["*", owner, "*"]] }];
+  const filters = [{ type: "contract", topics: [[approve, owner, "*"], [approve, owner, "*", "*"]] }];
   const latest = new Map<string, IndexRow>();
   let cursor: string | null = null;
-  let complete = true;
+  let complete = false;
+  let scannedTo = from;
   let seen = 0;
   for (let page = 0; page < EVENTS_PAGES; page++) {
     const params: Record<string, unknown> = { filters, pagination: { limit: EVENTS_PAGE } };
     if (cursor === null) params["startLedger"] = from;
     else params["pagination"] = { limit: EVENTS_PAGE, cursor };
-    const reply = await callRpc(rpc, "getEvents", params, MAX_SIMULATION_RESPONSE_BYTES);
+    let reply = await callRpc(rpc, "getEvents", params, MAX_SIMULATION_RESPONSE_BYTES);
+    // The node drops its oldest ledger every few seconds, so `from` may have
+    // left the window since getHealth. Retry only when the window really moved.
+    for (let retry = 0; !reply.ok && cursor === null && retry < WINDOW_RETRIES; retry++) {
+      const moved = await oldestLedger(rpc, latestLedger);
+      if (moved === null || moved <= from) break;
+      from = moved;
+      scannedTo = moved;
+      reply = await callRpc(rpc, "getEvents", { ...params, startLedger: from }, MAX_SIMULATION_RESPONSE_BYTES);
+    }
     if (!reply.ok) return { ok: false };
     const rawEvents = reply.result["events"];
     if (!Array.isArray(rawEvents)) return { ok: false };
@@ -366,14 +380,33 @@ async function readEvents(rpc: RpcConfig, account: string, latestLedger: number)
     }
     seen += rawEvents.length;
     const next = reply.result["cursor"];
+    const previousCursor: string | null = cursor;
     cursor = typeof next === "string" && next !== "" ? next : null;
-    if (rawEvents.length < EVENTS_PAGE || cursor === null) break;
-    if (page === EVENTS_PAGES - 1 || seen >= MAX_EVENTS) {
-      complete = false;
+    // One call covers a bounded ledger range, so a short or empty page does not
+    // mean the window is done: only the cursor's ledger says how far it got.
+    const reached = cursor === null ? latestLedger : cursorLedger(cursor);
+    if (reached !== null) scannedTo = Math.max(scannedTo, Math.min(reached, latestLedger));
+    if (rawEvents.length < EVENTS_PAGE && reached !== null && reached >= latestLedger) {
+      complete = true;
       break;
     }
+    if (cursor === null || cursor === previousCursor || seen >= MAX_EVENTS) break;
   }
-  return { ok: true, rows: [...latest.values()], latestLedger, fromLedger: from, toLedger: latestLedger, complete };
+  return { ok: true, rows: [...latest.values()], latestLedger, fromLedger: from, toLedger: scannedTo, complete };
+}
+
+/** Oldest ledger the node still holds, or null when it does not say or it is out of range. */
+async function oldestLedger(rpc: RpcConfig, latestLedger: number): Promise<number | null> {
+  const health = await callRpc(rpc, "getHealth", {}, MAX_SIMULATION_RESPONSE_BYTES);
+  if (!health.ok) return null;
+  const oldest = numberField(health.result, "oldestLedger");
+  return oldest === null || oldest < 1 || oldest > latestLedger ? null : oldest;
+}
+
+/** Ledger of a getEvents cursor (`<TOID>-<index>`, ledger in the TOID's high 32 bits); null when it has another shape. */
+function cursorLedger(cursor: string): number | null {
+  const m = /^(\d{1,19})-\d{1,10}$/.exec(cursor);
+  return m === null ? null : Number(BigInt(m[1] ?? "0") >> 32n);
 }
 
 /** Null when the event is not a decodable SEP-41 approve; unreadable events are skipped, never guessed.

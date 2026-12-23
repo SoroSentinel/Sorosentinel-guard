@@ -201,7 +201,7 @@ SEP-41 allowances the account has granted. It reads Intel's index
 the token's `allowance(from, spender)`; the live reply wins over the index.
 
 With no index configured, or when the index is unreachable or unreadable, it
-scans RPC contract events for about 7 days (`approve` topics) and marks the
+scans RPC `approve` events across the node's retained window (about 7 days) and marks the
 result `partial` with `NC-OLDER-HISTORY`, because older allowances may be
 missing. An empty list always states its coverage window and says that absence
 of data is not a guarantee.
@@ -214,7 +214,7 @@ listed as not checked; nothing is truncated. `--json` prints
 `sorosentinel.cli.allowances/1` with amounts as decimal strings.
 
 `--build-revoke C…:G…` builds an **unsigned** `approve(from, spender, 0,
-current_ledger)` envelope for one listed row and prints it as XDR. It is never
+0)` envelope for one listed row and prints it as XDR. It is never
 signed, submitted, or sent anywhere; review it and sign in your wallet. The CLI
 never asks for a key, and an `S…` seed is refused without being echoed.
 

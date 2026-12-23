@@ -36,8 +36,8 @@ export interface Io {
   writeFile?(path: string, text: string): boolean;
   /** Registers a handler for SIGINT/SIGTERM so `watch` can flush and exit 0. */
   onStop?(handler: () => void): void;
-  /** Real time by default; fakes resolve immediately so watch tests stay fast. */
-  sleep?(ms: number): Promise<void>;
+  /** Real time by default; fakes resolve immediately so watch tests stay fast. Aborting ends the wait and releases its timer. */
+  sleep?(ms: number, signal?: AbortSignal): Promise<void>;
   out(text: string): void;
   err(text: string): void;
   /** Only `main` reads the clock, to default `--as-of`; Guard itself never does. */

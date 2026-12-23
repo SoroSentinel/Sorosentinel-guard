@@ -21,7 +21,7 @@ declare module "node:child_process" {
     on(event: "data", listener: (chunk: Uint8Array) => void): void;
   }
   export interface ChildProcess {
-    readonly stdin: { write(chunk: Uint8Array): boolean; end(): void };
+    readonly stdin: { on(event: "error", listener: (e: Error) => void): unknown; write(chunk: Uint8Array): boolean; end(): void };
     readonly stdout: ChildStream;
     readonly stderr: ChildStream;
     on(event: "error", listener: (err: { code?: string }) => void): void;
