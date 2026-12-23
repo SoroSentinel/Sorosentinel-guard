@@ -111,7 +111,7 @@ describe("hostile share links fail cleanly", () => {
       if (out?.kind !== "result") return;
       expect(out.view.networkNote).toBe(T.result.networkNote.default);
       expect(out.view.status).not.toBe("no_issues_found");
-      expect(JSON.stringify(out)).not.toContain("<script>");
+      expect(JSON.stringify(out, (_k, v) => (typeof v === "bigint" ? v.toString() : v))).not.toContain("<script>");
     });
   });
 
@@ -142,7 +142,7 @@ describe("hostile share links fail cleanly", () => {
       expect(out.view.sep7?.message).toBe("<script>alert(1)</script>");
       expect(out.view.sep7?.originDomain).toBe('"><img src=x onerror=alert(1)>');
       expect(out.view.sep7?.callback).toBe("javascript:alert(1)");
-      expect(JSON.stringify(out)).not.toContain("\u202E");
+      expect(JSON.stringify(out, (_k, v) => (typeof v === "bigint" ? v.toString() : v))).not.toContain("\u202E");
     });
 
     it("the page reads the fragment only through decodeShare", () => {
