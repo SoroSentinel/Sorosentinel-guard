@@ -539,11 +539,25 @@ describe("every result variant renders", () => {
     { kind: "home_domain", operationIndex: 4, account: ACCOUNT, bytesHex: hex("example.com") },
     { kind: "inflation_destination", operationIndex: 5, account: ACCOUNT, destination: OTHER },
     { kind: "merge", operationIndex: 6, account: ACCOUNT, destination: OTHER },
-    { kind: "claim_claimable_balance", operationIndex: 7, account: ACCOUNT, balanceId: "00".repeat(36), amount: "not_checked" },
-    { kind: "clawback_claimable_balance", operationIndex: 8, account: ACCOUNT, balanceId: "00".repeat(36), amount: "not_checked" },
+    { kind: "clawback_claimable_balance", operationIndex: 7, account: ACCOUNT, balanceId: `00000000${"11".repeat(32)}`, amount: "not_checked" },
+    { kind: "claim_claimable_balance", operationIndex: 8, account: ACCOUNT, balanceId: `00000000${"22".repeat(32)}`, amount: "not_checked" },
+    {
+      kind: "revoke_sponsorship",
+      operationIndex: 9,
+      account: ACCOUNT,
+      target: { type: "data", account: OTHER, dataNameHex: hex("memo_key") },
+      baseReserves: 1,
+    },
+    {
+      kind: "revoke_sponsorship",
+      operationIndex: 10,
+      account: ACCOUNT,
+      target: { type: "claimable_balance", balanceId: `00000000${"33".repeat(32)}` },
+      baseReserves: null,
+    },
     {
       kind: "liquidity_pool_deposit",
-      operationIndex: 9,
+      operationIndex: 11,
       account: ACCOUNT,
       poolId: "22".repeat(32),
       maxAmountA: 100n,
@@ -553,9 +567,26 @@ describe("every result variant renders", () => {
     },
   ];
 
-  it("handles every account effect kind", () => {
+  it("handles all account effect kinds", () => {
     const text = stub.textOf(view(result({ accountEffects })));
-    for (const expected of ["trustline", "hash_x", "master_weight", "flags_set", "example.com", "inflation_destination", "merge", "not_checked", "max_amount_b_stroops"]) {
+    for (const expected of [
+      "trustline",
+      "hash_x",
+      "master_weight",
+      "flags_set",
+      "example.com",
+      "inflation_destination",
+      "merge",
+      "clawback_claimable_balance",
+      "claim_claimable_balance",
+      "revoke_sponsorship",
+      "memo_key",
+      `00000000${"11".repeat(32)}`,
+      `00000000${"22".repeat(32)}`,
+      `00000000${"33".repeat(32)}`,
+      "not_checked",
+      "max_amount_b_stroops",
+    ]) {
       expect(text, expected).toContain(expected);
     }
     // Only the fields the operation actually sets are shown (§7c).

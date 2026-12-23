@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 
 import { Keypair, Networks, StrKey, xdr } from "@stellar/stellar-sdk/base";
+import {
+  MAX_ENVELOPE_BASE64_LENGTH,
+  snapshotPayload,
+  type Snapshot,
+} from "@sorosentinel/guard-core";
 import { describe, expect, it } from "vitest";
 
 import { compileBlocklist, findBlockedTerms, parseBlocklistYaml } from "../../core/src/wording/blocklist.ts";
-import { EXIT } from "../src/main.ts";
+import { MAX_INPUT_BYTES } from "../src/io.ts";
+import { EXIT, exitFor } from "../src/main.ts";
 import { AS_OF, fixture, fixtures, rpcReply, run } from "./helpers.ts";
 
 const BLOCKED = compileBlocklist(
@@ -523,5 +529,224 @@ describe("network flag normalization", () => {
     const r = await run(["check", "--network", flag, payment.xdr]);
     expect(r.code).toBe(EXIT.usage);
     expect(r.err).toContain("Unknown network");
+  });
+});
+
+describe("exit-code contract across check, snapshot, audit, allowances, and contract (#210)", () => {
+  const snapKey = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(7));
+  const pinHex = Array.from(snapKey.rawPublicKey(), (b) => b.toString(16).padStart(2, "0")).join("");
+  const pin = `test-key-1=${pinHex}`;
+
+  function makeSignedSnapshot(tamper = false, network: "public" | "testnet" = "public"): string {
+    const s: Snapshot = {
+      format_version: 1,
+      network,
+      version: 1,
+      generated_at: "2026-10-27T00:00:30Z",
+      ruleset_version: "2026.10.1",
+      key_id: "test-key-1",
+      entries: [],
+      signature: "",
+    };
+    const sig = snapKey.sign(snapshotPayload(s));
+    if (tamper) sig[0] = (sig[0] ?? 0) ^ 0xff;
+    s.signature = btoa(String.fromCharCode(...sig));
+    return JSON.stringify(s);
+  }
+
+  const validAccount = Keypair.random().publicKey();
+  const validContract = StrKey.encodeContract(new Uint8Array(32).fill(9));
+
+  it.each([
+    {
+      label: "check: clean (no_issues_found with verified snapshot + RPC)",
+      argv: [
+        "check",
+        "--as-of",
+        AS_OF,
+        "--network",
+        "public",
+        "--snapshot",
+        "snap.json",
+        "--pin",
+        pin,
+        "--rpc",
+        "https://rpc.example.test",
+        payment.xdr,
+      ],
+      opts: {
+        files: { "snap.json": makeSignedSnapshot(false, "public") },
+        fetch: async (_url: string, body: string) => {
+          const req = JSON.parse(body) as { method?: string };
+          if (req.method === "getNetwork") return rpcReply({ passphrase: Networks.PUBLIC });
+          if (req.method === "getLedgerEntries") return rpcReply({ entries: [], latestLedger: 100 });
+          return rpcReply({});
+        },
+      },
+      expected: EXIT.noIssues,
+    },
+    {
+      label: "check: findings_present",
+      argv: ["check", "--as-of", AS_OF, takeover.xdr],
+      opts: {},
+      expected: EXIT.findings,
+    },
+    {
+      label: "check: partial (offline without snapshot)",
+      argv: ["check", "--as-of", AS_OF, payment.xdr],
+      opts: {},
+      expected: EXIT.partial,
+    },
+    {
+      label: "check: unanalyzable (corrupt XDR bytes)",
+      argv: ["check", "--as-of", AS_OF, "////////////////"],
+      opts: {},
+      expected: EXIT.unanalyzable,
+    },
+    {
+      label: "check: usage error (unknown option)",
+      argv: ["check", "--not-a-real-option"],
+      opts: {},
+      expected: EXIT.usage,
+    },
+    {
+      label: "check: usage error (insecure non-loopback http RPC)",
+      argv: ["check", "--rpc", "http://rpc.example.test", payment.xdr],
+      opts: {},
+      expected: EXIT.usage,
+    },
+    {
+      label: "check: config error (unreachable snapshot URL)",
+      argv: ["check", "--snapshot-url", "https://intel.example.test/snap.json", "--pin", pin, payment.xdr],
+      opts: {
+        fetch: async () => new Response("unavailable", { status: 503 }),
+      },
+      expected: EXIT.config,
+    },
+    {
+      label: "snapshot verify: valid signed snapshot",
+      argv: ["snapshot", "verify", "snap.json", "--pin", pin, "--as-of", AS_OF],
+      opts: { files: { "snap.json": makeSignedSnapshot(false, "public") } },
+      expected: EXIT.noIssues,
+    },
+    {
+      label: "snapshot verify: tampered signature fails non-zero",
+      argv: ["snapshot", "verify", "bad.json", "--pin", pin, "--as-of", AS_OF],
+      opts: { files: { "bad.json": makeSignedSnapshot(true, "public") } },
+      expected: EXIT.config,
+    },
+    {
+      label: "audit: missing address exits with usage",
+      argv: ["audit"],
+      opts: {},
+      expected: EXIT.usage,
+    },
+    {
+      label: "audit: missing --rpc exits with config",
+      argv: ["audit", validAccount],
+      opts: {},
+      expected: EXIT.config,
+    },
+    {
+      label: "allowances: missing address exits with usage",
+      argv: ["allowances"],
+      opts: {},
+      expected: EXIT.usage,
+    },
+    {
+      label: "allowances: missing --rpc exits with config",
+      argv: ["allowances", validAccount],
+      opts: {},
+      expected: EXIT.config,
+    },
+    {
+      label: "contract: missing address exits with usage",
+      argv: ["contract"],
+      opts: {},
+      expected: EXIT.usage,
+    },
+    {
+      label: "contract: missing --rpc exits with config",
+      argv: ["contract", validContract],
+      opts: {},
+      expected: EXIT.config,
+    },
+    {
+      label: "contract: missing --scanner exits with usage",
+      argv: ["contract", validContract, "--rpc", "https://rpc.example.test"],
+      opts: {},
+      expected: EXIT.usage,
+    },
+  ])("$label -> exit $expected", async ({ argv, opts, expected }) => {
+    const r = await run(argv, opts);
+    expect(r.code).toBe(expected);
+  });
+
+  it.each([
+    ["no_issues_found", [], "medium", EXIT.noIssues],
+    ["findings_present", [{ severity: "high" }], "medium", EXIT.findings],
+    ["findings_present", [{ severity: "low" }], "high", EXIT.noIssues],
+    ["findings_present", [{ severity: "critical" }], "none", EXIT.noIssues],
+    ["partial", [], "medium", EXIT.partial],
+    ["partial", [{ severity: "high" }], "medium", EXIT.findings],
+    ["unanalyzable", [{ severity: "critical" }], "low", EXIT.unanalyzable],
+  ] as const)("exitFor(%s, %j, %s) === %d", (status, findings, failOn, expected) => {
+    expect(exitFor(status, findings, failOn)).toBe(expected);
+  });
+});
+
+describe("piped stdin XDR and size cap (#213)", () => {
+  it("accepts valid XDR piped to `check -` without TTY prompt", async () => {
+    const r = await run(["check", "-", "--json", "--as-of", AS_OF, "--network", "testnet"], {
+      stdin: `${payment.xdr}\n`,
+      stdinIsTTY: false,
+    });
+    expect(r.code).toBe(EXIT.partial);
+    expect(r.err).toBe("");
+    const doc = JSON.parse(r.out) as { kind: string; result: { status: string; txHash: string | null } };
+    expect(doc.kind).toBe("transaction");
+    expect(doc.result.status).toBe("partial");
+    expect(doc.result.txHash).toBeTruthy();
+  });
+
+  it("accepts valid XDR piped implicitly to `check` (no `-` positional)", async () => {
+    const r = await run(["check", "--json", "--as-of", AS_OF, "--network", "testnet"], {
+      stdin: payment.xdr,
+      stdinIsTTY: false,
+    });
+    expect(r.code).toBe(EXIT.partial);
+    expect(r.err).toBe("");
+    expect(JSON.parse(r.out)).toMatchObject({ kind: "transaction", exitCode: EXIT.partial });
+  });
+
+  it("rejects empty or whitespace-only piped stdin on `check -` with non-zero exit", async () => {
+    const r = await run(["check", "-"], { stdin: "  \n\t ", stdinIsTTY: false });
+    expect(r.code).toBe(EXIT.usage);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("No input received on stdin");
+  });
+
+  it("rejects stdin exceeding MAX_INPUT_BYTES cleanly with non-zero exit", async () => {
+    const oversized = "A".repeat(MAX_INPUT_BYTES + 1);
+    const human = await run(["check", "-"], { stdin: oversized, stdinIsTTY: false });
+    expect(human.code).toBe(EXIT.usage);
+    expect(human.out).toBe("");
+    expect(human.err).toContain("larger than");
+
+    const jsonRes = await run(["check", "-", "--json"], { stdin: oversized, stdinIsTTY: false });
+    expect(jsonRes.code).toBe(EXIT.usage);
+    expect(JSON.parse(jsonRes.out)).toMatchObject({
+      schema: "sorosentinel.cli.error/1",
+      exitCode: EXIT.usage,
+      error: { code: "too_large" },
+    });
+  });
+
+  it("rejects base64 envelope on stdin exceeding MAX_ENVELOPE_BASE64_LENGTH cleanly", async () => {
+    const oversizedEnvelope = "A".repeat(MAX_ENVELOPE_BASE64_LENGTH + 4);
+    const r = await run(["check", "-"], { stdin: oversizedEnvelope, stdinIsTTY: false });
+    expect(r.code).toBe(EXIT.usage);
+    expect(r.out).toBe("");
+    expect(r.err).toContain(String(MAX_ENVELOPE_BASE64_LENGTH));
   });
 });

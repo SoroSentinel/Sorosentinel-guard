@@ -5,7 +5,7 @@ import { canonicalKey, snapshotHash } from "../canonical/key.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import type { EffectsResult } from "../effects/types.ts";
 
-export type AccountRole = "source" | "fee_source" | "balance" | "signer" | "merge_destination" | "inflation_destination";
+export type AccountRole = "source" | "fee_source" | "balance" | "signer" | "merge_destination" | "inflation_destination" | "sponsored";
 export type AssetRole = "balance" | "trustline";
 /** `invoked`: called by the transaction. `balance`: holds a balance that changes. `token`: a non-SAC token whose balances change. */
 export type ContractRole = "invoked" | "balance" | "token";
@@ -76,10 +76,36 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
       case "thresholds":
       case "flags":
       case "home_domain":
-      case "claim_claimable_balance":
       case "clawback_claimable_balance":
+      case "claim_claimable_balance":
       case "liquidity_pool_deposit":
         break;
+      case "revoke_sponsorship": {
+        const t = e.target;
+        switch (t.type) {
+          case "account":
+          case "trustline_pool_share":
+          case "data":
+            addAccount(t.account, "sponsored");
+            break;
+          case "trustline":
+            addAccount(t.account, "sponsored");
+            addAsset(t.asset, "trustline");
+            break;
+          case "offer":
+            addAccount(t.seller, "sponsored");
+            break;
+          case "signer":
+            addAccount(t.account, "sponsored");
+            if (t.signerType === "ed25519") addAccount(t.signer, "signer");
+            break;
+          case "claimable_balance":
+            break;
+          default:
+            assertNever(t);
+        }
+        break;
+      }
       default: {
         const never: never = e;
         throw new Error(`unhandled account effect: ${String(never)}`);

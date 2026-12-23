@@ -92,6 +92,25 @@ export function addressesOf(result: AnalysisResult | AuthEntryAnalysisResult): s
       add(e.account);
       if (e.kind === "signer") add(e.signer);
       if (e.kind === "merge" || e.kind === "inflation_destination") add(e.destination);
+      if (e.kind === "revoke_sponsorship") {
+        switch (e.target.type) {
+          case "account":
+          case "trustline":
+          case "trustline_pool_share":
+          case "data":
+            add(e.target.account);
+            break;
+          case "offer":
+            add(e.target.seller);
+            break;
+          case "signer":
+            add(e.target.account);
+            add(e.target.signer);
+            break;
+          case "claimable_balance":
+            break;
+        }
+      }
     }
   } else {
     if (result.address?.kind === "account") add(result.address.account);

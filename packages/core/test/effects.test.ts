@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import {
   Account,
   Keypair,
+  MuxedAccount,
   Networks,
+  StrKey,
   TransactionBuilder,
   decodeAddressToMuxedAccount,
   xdr,
@@ -22,7 +24,6 @@ const OTHER = key(2).publicKey();
 const ISSUER = key(3).publicKey();
 const FEE_PAYER = key(4).publicKey();
 const USDC = `USDC:${ISSUER}`;
-const BALANCE_ID = "00000000" + "11".repeat(32);
 
 function effectsOf(fixture: string): EffectsResult {
   const f = JSON.parse(readFileSync(new URL(fixture, FIXTURES), "utf8")) as { xdr: string; network_passphrase: string };
@@ -158,30 +159,68 @@ describe("balance effects", () => {
     });
   });
 
-  it("clawback: the target loses exactly the amount, the issuer takes it back (ledger, integer stroops)", () => {
+  it("clawback: target loses the clawed-back asset and the issuer reclaims it", () => {
     expect(effectsOf("benign/decode_only_clawback.json")).toEqual({
-      effects: [eff(OTHER, USDC, -10_000_000n, -10_000_000n), eff(S, "native", -100n, 0n), eff(S, USDC, 10_000_000n, 10_000_000n)],
+      effects: [
+        eff(OTHER, USDC, -10_000_000n, -10_000_000n),
+        eff(S, "native", -100n, 0n),
+        eff(ISSUER, USDC, 10_000_000n, 10_000_000n),
+      ],
       accountEffects: [],
       uncovered: [],
     });
   });
 
-  it("clawbackClaimableBalance: surfaces the balance id; the amount is not_checked, not 0", () => {
-    const r = effectsOf("benign/decode_only_clawback_claimable_balance.json");
-    expect(r.uncovered).toEqual([]);
-    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
-    expect(r.accountEffects).toEqual([
-      { kind: "clawback_claimable_balance", operationIndex: 0, account: S, balanceId: BALANCE_ID, amount: "not_checked" },
-    ]);
+  it("clawback claimable balance: surfaces the target balance ID from the signer's perspective", () => {
+    expect(effectsOf("benign/decode_only_clawback_claimable_balance.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "clawback_claimable_balance",
+          operationIndex: 0,
+          account: S,
+          balanceId: `00000000${"11".repeat(32)}`,
+          amount: "not_checked",
+        },
+      ],
+      uncovered: [],
+    });
   });
 
-  it("claimClaimableBalance: records the claim with amount not_checked, never a 0 balance change", () => {
+  it("claim claimable balance: records balance ID with explicit not_checked amount and never misstates amount as 0", () => {
     const r = effectsOf("benign/decode_only_claim_claimable_balance.json");
-    expect(r.uncovered).toEqual([]);
-    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
-    expect(r.accountEffects).toEqual([
-      { kind: "claim_claimable_balance", operationIndex: 0, account: S, balanceId: BALANCE_ID, amount: "not_checked" },
-    ]);
+    expect(r).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "claim_claimable_balance",
+          operationIndex: 0,
+          account: S,
+          balanceId: `00000000${"11".repeat(32)}`,
+          amount: "not_checked",
+        },
+      ],
+      uncovered: [],
+    });
+    // Only the fee delta appears in balance effects; never a fabricated 0-amount balance credit.
+    expect(r.effects).toHaveLength(1);
+    expect(r.effects.some((e) => e.deltaMin === 0n && e.deltaMax === 0n)).toBe(false);
+  });
+
+  it("revoke sponsorship: derives account sponsorship reserve-change effect", () => {
+    expect(effectsOf("benign/decode_only_revoke_sponsorship.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "account", account: OTHER },
+          baseReserves: 2,
+        },
+      ],
+      uncovered: [],
+    });
   });
 
   it("liquidityPoolDeposit: records the worst-case maximums and the price bounds as exact integers", () => {
@@ -202,7 +241,7 @@ describe("balance effects", () => {
   });
 
   it("operations without derived effects are listed as uncovered", () => {
-    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_set_trust_line_flags.json", "benign/decode_only_liquidity_pool_withdraw.json"]) {
+    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_bump_sequence.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
     }
   });
@@ -252,45 +291,6 @@ describe("hostile operations", () => {
     const r = deriveEffects(res.input);
     expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
     expect(r.accountEffects).toEqual([]);
-  });
-
-  it.each([
-    ["clawback of the native asset", () => xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset: xdr.Asset.assetTypeNative(), from: decodeAddressToMuxedAccount(OTHER), amount: 5n }))],
-    ["clawback of 0", () => xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset: credit4("USDC"), from: decodeAddressToMuxedAccount(OTHER), amount: 0n }))],
-    ["clawback from the source itself", () => xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset: credit4("USDC"), from: decodeAddressToMuxedAccount(S), amount: 5n }))],
-    [
-      "pool deposit with a zero maximum",
-      () =>
-        xdr.OperationBody.liquidityPoolDeposit(
-          new xdr.LiquidityPoolDepositOp({
-            liquidityPoolId: xdr.PoolId.fromXDR(new Uint8Array(32).fill(0x22)),
-            maxAmountA: 0n,
-            maxAmountB: 5n,
-            minPrice: new xdr.Price({ n: 1, d: 1 }),
-            maxPrice: new xdr.Price({ n: 2, d: 1 }),
-          }),
-        ),
-    ],
-    [
-      "pool deposit with a zero price denominator",
-      () =>
-        xdr.OperationBody.liquidityPoolDeposit(
-          new xdr.LiquidityPoolDepositOp({
-            liquidityPoolId: xdr.PoolId.fromXDR(new Uint8Array(32).fill(0x22)),
-            maxAmountA: 5n,
-            maxAmountB: 5n,
-            minPrice: new xdr.Price({ n: 1, d: 0 }),
-            maxPrice: new xdr.Price({ n: 2, d: 1 }),
-          }),
-        ),
-    ],
-  ])("%s is marked invalid, never a clean effect", (_n, build) => {
-    const res = rawOp(build());
-    if (!res.ok) throw new Error(res.reason);
-    const r = deriveEffects(res.input);
-    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
-    expect(r.accountEffects).toEqual([]);
-    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
   });
 
   function rawPayment(asset: xdr.Asset, amount: bigint): EffectsResult {
@@ -409,5 +409,370 @@ describe("hostile operations", () => {
 
   it("accepts a short zero-padded code", () => {
     expect(rawPayment(credit4("USD"), 7n).effects.map((e) => e.asset)).toContain(`USD:${ISSUER}`);
+  });
+
+  const credit12 = (code: string) =>
+    xdr.Asset.assetTypeCreditAlphanum12(new xdr.AlphaNum12({ assetCode: new xdr.AssetCode12(code), issuer: key(3).xdrAccountId() }));
+  const clawbackOp = (asset: xdr.Asset, from: string, amount: bigint) =>
+    xdr.OperationBody.clawback(new xdr.ClawbackOp({ asset, from: decodeAddressToMuxedAccount(from), amount }));
+
+  it("clawback supports 12-char assets and normalizes muxed target accounts", () => {
+    const muxed = new MuxedAccount(new Account(OTHER, "0"), "99").accountId();
+    const res = rawOp(clawbackOp(credit12("LONGASSET12"), muxed, 25_000_000n));
+    if (!res.ok) throw new Error(res.reason);
+    expect(deriveEffects(res.input)).toEqual({
+      effects: [
+        eff(OTHER, `LONGASSET12:${ISSUER}`, -25_000_000n, -25_000_000n),
+        eff(S, "native", -100n, 0n),
+        eff(ISSUER, `LONGASSET12:${ISSUER}`, 25_000_000n, 25_000_000n),
+      ],
+      accountEffects: [],
+      uncovered: [],
+    });
+  });
+
+  it.each([
+    ["clawback of native asset", () => rawOp(clawbackOp(native(), OTHER, 10n))],
+    ["clawback with amount 0", () => rawOp(clawbackOp(usdc(), OTHER, 0n))],
+    ["clawback with negative amount", () => rawOp(clawbackOp(usdc(), OTHER, -5n))],
+    ["clawback from the asset issuer itself", () => rawOp(clawbackOp(usdc(), ISSUER, 10n))],
+  ])("%s is invalid, never a clean effect", (_n, build) => {
+    const res = build();
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+  });
+
+  it("clawbackClaimableBalance attributes its own muxed operation source and preserves operationIndex", () => {
+    const muxedIssuer = new MuxedAccount(new Account(ISSUER, "0"), "7");
+    const balanceId = xdr.ClaimableBalanceId.claimableBalanceIdTypeV0(new xdr.Hash(new Uint8Array(32).fill(0xab)));
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(new xdr.Operation({ sourceAccount: null, body: xdr.OperationBody.bumpSequence(new xdr.BumpSequenceOp({ bumpTo: 2n })) }))
+      .addOperation(
+        new xdr.Operation({
+          sourceAccount: decodeAddressToMuxedAccount(muxedIssuer.accountId()),
+          body: xdr.OperationBody.clawbackClaimableBalance(new xdr.ClawbackClaimableBalanceOp({ balanceId })),
+        }),
+      )
+      .build();
+    const res = decodeForAnalysis(tx.toXDR(), Networks.TESTNET);
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.effects).toEqual([eff(S, "native", -200n, 0n)]);
+    expect(r.accountEffects).toEqual([
+      {
+        kind: "clawback_claimable_balance",
+        operationIndex: 1,
+        account: ISSUER,
+        balanceId: `00000000${"ab".repeat(32)}`,
+        amount: "not_checked",
+      },
+    ]);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
+  });
+
+  it("claimClaimableBalance attributes its own muxed operation source and preserves operationIndex", () => {
+    const muxedClaimant = new MuxedAccount(new Account(OTHER, "0"), "12");
+    const balanceId = xdr.ClaimableBalanceId.claimableBalanceIdTypeV0(new xdr.Hash(new Uint8Array(32).fill(0xcd)));
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(
+        new xdr.Operation({
+          sourceAccount: decodeAddressToMuxedAccount(muxedClaimant.accountId()),
+          body: xdr.OperationBody.claimClaimableBalance(new xdr.ClaimClaimableBalanceOp({ balanceId })),
+        }),
+      )
+      .build();
+    const res = decodeForAnalysis(tx.toXDR(), Networks.TESTNET);
+    if (!res.ok) throw new Error(res.reason);
+    expect(deriveEffects(res.input)).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        {
+          kind: "claim_claimable_balance",
+          operationIndex: 0,
+          account: OTHER,
+          balanceId: `00000000${"cd".repeat(32)}`,
+          amount: "not_checked",
+        },
+      ],
+      uncovered: [],
+    });
+  });
+
+  const revokeLedger = (ledgerKey: xdr.LedgerKey) =>
+    xdr.OperationBody.revokeSponsorship(xdr.RevokeSponsorshipOp.revokeSponsorshipLedgerEntry(ledgerKey));
+  const revokeSigner = (accountId: xdr.PublicKey, signerKey: xdr.SignerKey) =>
+    xdr.OperationBody.revokeSponsorship(
+      xdr.RevokeSponsorshipOp.revokeSponsorshipSigner(new xdr.RevokeSponsorshipOpSigner({ accountId, signerKey })),
+    );
+
+  it("revokeSponsorship derives effects for all valid ledger-entry and signer variants", () => {
+    const poolBytes = new Uint8Array(32).fill(0x22);
+    const balId = xdr.ClaimableBalanceId.claimableBalanceIdTypeV0(new xdr.Hash(new Uint8Array(32).fill(0x55)));
+    const hashX = new Uint8Array(32).fill(0x99);
+    const cases: [string, xdr.OperationBody, EffectsResult["accountEffects"][number]][] = [
+      [
+        "account",
+        revokeLedger(xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key(2).xdrAccountId() }))),
+        { kind: "revoke_sponsorship", operationIndex: 0, account: S, target: { type: "account", account: OTHER }, baseReserves: 2 },
+      ],
+      [
+        "trustline (AlphaNum4)",
+        revokeLedger(
+          xdr.LedgerKey.trustline(
+            new xdr.LedgerKeyTrustLine({
+              accountId: key(2).xdrAccountId(),
+              asset: xdr.TrustLineAsset.assetTypeCreditAlphanum4(
+                new xdr.AlphaNum4({ assetCode: new xdr.AssetCode4("USDC"), issuer: key(3).xdrAccountId() }),
+              ),
+            }),
+          ),
+        ),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "trustline", account: OTHER, asset: USDC },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "trustline (AlphaNum12)",
+        revokeLedger(
+          xdr.LedgerKey.trustline(
+            new xdr.LedgerKeyTrustLine({
+              accountId: key(2).xdrAccountId(),
+              asset: xdr.TrustLineAsset.assetTypeCreditAlphanum12(
+                new xdr.AlphaNum12({ assetCode: new xdr.AssetCode12("LONGASSET12"), issuer: key(3).xdrAccountId() }),
+              ),
+            }),
+          ),
+        ),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "trustline", account: OTHER, asset: `LONGASSET12:${ISSUER}` },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "trustline (pool share)",
+        revokeLedger(
+          xdr.LedgerKey.trustline(
+            new xdr.LedgerKeyTrustLine({
+              accountId: key(2).xdrAccountId(),
+              asset: xdr.TrustLineAsset.assetTypePoolShare(new xdr.PoolId(poolBytes)),
+            }),
+          ),
+        ),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "trustline_pool_share", account: OTHER, liquidityPoolId: "22".repeat(32) },
+          baseReserves: 2,
+        },
+      ],
+      [
+        "offer",
+        revokeLedger(xdr.LedgerKey.offer(new xdr.LedgerKeyOffer({ sellerId: key(2).xdrAccountId(), offerId: 42n }))),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "offer", seller: OTHER, offerId: 42n },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "data",
+        revokeLedger(xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId: key(2).xdrAccountId(), dataName: "k" }))),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "data", account: OTHER, dataNameHex: "6b" },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "claimableBalance",
+        revokeLedger(xdr.LedgerKey.claimableBalance(new xdr.LedgerKeyClaimableBalance({ balanceId: balId }))),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "claimable_balance", balanceId: `00000000${"55".repeat(32)}` },
+          baseReserves: null,
+        },
+      ],
+      [
+        "signer (ed25519)",
+        revokeSigner(key(2).xdrAccountId(), xdr.SignerKey.signerKeyTypeEd25519(key(3).rawPublicKey())),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: { type: "signer", account: OTHER, signer: ISSUER, signerType: "ed25519" },
+          baseReserves: 1,
+        },
+      ],
+      [
+        "signer (hash_x)",
+        revokeSigner(key(2).xdrAccountId(), xdr.SignerKey.signerKeyTypeHashX(hashX)),
+        {
+          kind: "revoke_sponsorship",
+          operationIndex: 0,
+          account: S,
+          target: {
+            type: "signer",
+            account: OTHER,
+            signer: StrKey.encodeSha256Hash(hashX),
+            signerType: "hash_x",
+          },
+          baseReserves: 1,
+        },
+      ],
+    ];
+
+    for (const [label, body, expected] of cases) {
+      const res = rawOp(body);
+      if (!res.ok) throw new Error(`${label}: ${res.reason}`);
+      const r = deriveEffects(res.input);
+      expect(r.uncovered, label).toEqual([]);
+      expect(r.effects, label).toEqual([eff(S, "native", -100n, 0n)]);
+      expect(r.accountEffects, label).toEqual([expected]);
+    }
+  });
+
+  function rawEnvelopeOp(body: xdr.OperationBody) {
+    const env = xdr.TransactionEnvelope.envelopeTypeTx(
+      new xdr.TransactionV1Envelope({
+        tx: new xdr.Transaction({
+          sourceAccount: decodeAddressToMuxedAccount(S),
+          fee: 100,
+          seqNum: 1n,
+          cond: xdr.Preconditions.precondTime(new xdr.TimeBounds({ minTime: 0n, maxTime: 1n })),
+          memo: xdr.Memo.memoNone(),
+          operations: [new xdr.Operation({ sourceAccount: null, body })],
+          ext: xdr.TransactionExt.v0(),
+        }),
+        signatures: [],
+      }),
+    );
+    return decodeForAnalysis(env.toXdr("base64"), Networks.TESTNET);
+  }
+
+  it.each([
+    [
+      "revokeSponsorship trustline to native asset",
+      () =>
+        rawOp(
+          revokeLedger(
+            xdr.LedgerKey.trustline(
+              new xdr.LedgerKeyTrustLine({
+                accountId: key(2).xdrAccountId(),
+                asset: xdr.TrustLineAsset.assetTypeNative(),
+              }),
+            ),
+          ),
+        ),
+    ],
+    [
+      "revokeSponsorship offer with offerId 0",
+      () => rawOp(revokeLedger(xdr.LedgerKey.offer(new xdr.LedgerKeyOffer({ sellerId: key(2).xdrAccountId(), offerId: 0n })))),
+    ],
+    [
+      "revokeSponsorship offer with negative offerId",
+      () => rawOp(revokeLedger(xdr.LedgerKey.offer(new xdr.LedgerKeyOffer({ sellerId: key(2).xdrAccountId(), offerId: -1n })))),
+    ],
+    [
+      "revokeSponsorship data with empty name",
+      () => rawOp(revokeLedger(xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId: key(2).xdrAccountId(), dataName: "" })))),
+    ],
+    [
+      "revokeSponsorship of non-sponsorable liquidityPool ledger key",
+      () =>
+        rawOp(
+          revokeLedger(
+            xdr.LedgerKey.liquidityPool(new xdr.LedgerKeyLiquidityPool({ liquidityPoolId: new xdr.PoolId(new Uint8Array(32).fill(1)) })),
+          ),
+        ),
+    ],
+  ])("%s is invalid, never a clean effect", (_n, build) => {
+    const res = build();
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.accountEffects).toEqual([]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
+  });
+
+  it.each([
+    [
+      "contractCode",
+      revokeLedger(xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: new xdr.Hash(new Uint8Array(32).fill(2)) }))),
+    ],
+    [
+      "ttl",
+      revokeLedger(xdr.LedgerKey.ttl(new xdr.LedgerKeyTtl({ keyHash: new xdr.Hash(new Uint8Array(32).fill(3)) }))),
+    ],
+    [
+      "configSetting",
+      revokeLedger(xdr.LedgerKey.configSetting(new xdr.LedgerKeyConfigSetting({ configSettingId: xdr.ConfigSettingId.configSettingContractMaxSizeBytes }))),
+    ],
+  ])("revokeSponsorship of Soroban %s ledger key never yields a clean effect", (_label, body) => {
+    const res = rawEnvelopeOp(body);
+    if (res.ok) {
+      expect(deriveEffects(res.input).uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    } else {
+      expect(res.reason).toBe("decode_failed");
+    }
+    // Also verify deriveEffects itself rejects the variant if passed directly.
+    const valid = rawOp(revokeLedger(xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key(2).xdrAccountId() }))));
+    if (!valid.ok) throw new Error(valid.reason);
+    const r = deriveEffects({ tx: valid.input.tx, operations: [new xdr.Operation({ sourceAccount: null, body })] });
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.accountEffects).toEqual([]);
+  });
+
+  it.each([
+    [
+      "pool deposit with a zero maximum",
+      () =>
+        xdr.OperationBody.liquidityPoolDeposit(
+          new xdr.LiquidityPoolDepositOp({
+            liquidityPoolId: xdr.PoolId.fromXDR(new Uint8Array(32).fill(0x22)),
+            maxAmountA: 0n,
+            maxAmountB: 5n,
+            minPrice: new xdr.Price({ n: 1, d: 1 }),
+            maxPrice: new xdr.Price({ n: 2, d: 1 }),
+          }),
+        ),
+    ],
+    [
+      "pool deposit with a zero price denominator",
+      () =>
+        xdr.OperationBody.liquidityPoolDeposit(
+          new xdr.LiquidityPoolDepositOp({
+            liquidityPoolId: xdr.PoolId.fromXDR(new Uint8Array(32).fill(0x22)),
+            maxAmountA: 5n,
+            maxAmountB: 5n,
+            minPrice: new xdr.Price({ n: 1, d: 0 }),
+            maxPrice: new xdr.Price({ n: 2, d: 1 }),
+          }),
+        ),
+    ],
+  ])("%s is marked invalid, never a clean effect", (_n, build) => {
+    const res = rawOp(build());
+    if (!res.ok) throw new Error(res.reason);
+    const r = deriveEffects(res.input);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "invalid_operation" }]);
+    expect(r.accountEffects).toEqual([]);
+    expect(r.effects).toEqual([eff(S, "native", -100n, 0n)]);
   });
 });

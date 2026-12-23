@@ -22,8 +22,8 @@ const MAX_WEIGHT = 255;
  * Derives effects per affected account: balance changes (the fee, payment,
  * createAccount, both path payments, the three offer operations,
  * createClaimableBalance, clawback) and account changes (changeTrust,
- * setOptions, accountMerge, claim and clawback of claimable balances,
- * liquidityPoolDeposit). With `contract`, the effects of the
+ * setOptions, accountMerge, clawbackClaimableBalance,
+ * claimClaimableBalance, revokeSponsorship, liquidityPoolDeposit). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
  * `uncovered`, so callers can never mistake missing effects for none.
@@ -141,29 +141,31 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       const amount = positive(op.amount);
       return balances([{ account: source, asset: assetKey(op.asset), min: -amount, max: -amount }]);
     }
-    case "clawback": {
-      // The issuer (the operation source; the network rejects anyone else) takes
-      // exactly `amount` of the asset back from `from`.
-      const op = body.clawbackOp;
-      const amount = positive(op.amount);
-      if (op.asset.type === "assetTypeNative") throw new InvalidOperation("clawback of the native asset");
-      const target = accountRef(op.from).account;
-      if (target === source) throw new InvalidOperation("clawback from the issuer itself");
-      const asset = assetKey(op.asset);
-      return balances([
-        { account: target, asset, min: -amount, max: -amount },
-        { account: source, asset, min: amount, max: amount },
-      ]);
-    }
+    case "clawback":
+      return clawback(body.clawbackOp);
     case "clawbackClaimableBalance":
       return changes([
-        { kind: "clawback_claimable_balance", operationIndex: index, account: source, balanceId: body.clawbackClaimableBalanceOp.balanceId.toXDR("hex"), amount: "not_checked" },
+        {
+          kind: "clawback_claimable_balance",
+          operationIndex: index,
+          account: source,
+          balanceId: claimableBalanceIdHex(body.clawbackClaimableBalanceOp.balanceId),
+          amount: "not_checked",
+        },
       ]);
     case "claimClaimableBalance":
-      // The amount is in the ledger entry. It is reported as not_checked, never as 0.
+      // The claimed asset and amount exist only on-chain; never emit a 0 balance delta.
       return changes([
-        { kind: "claim_claimable_balance", operationIndex: index, account: source, balanceId: body.claimClaimableBalanceOp.balanceId.toXDR("hex"), amount: "not_checked" },
+        {
+          kind: "claim_claimable_balance",
+          operationIndex: index,
+          account: source,
+          balanceId: claimableBalanceIdHex(body.claimClaimableBalanceOp.balanceId),
+          amount: "not_checked",
+        },
       ]);
+    case "revokeSponsorship":
+      return changes([revokeSponsorship(body.revokeSponsorshipOp, source, index)]);
     case "liquidityPoolDeposit": {
       const op = body.liquidityPoolDepositOp;
       return changes([
@@ -185,7 +187,6 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     case "bumpSequence":
     case "beginSponsoringFutureReserves":
     case "endSponsoringFutureReserves":
-    case "revokeSponsorship":
     case "setTrustLineFlags":
     case "liquidityPoolWithdraw":
     case "invokeHostFunction":
@@ -254,6 +255,185 @@ function offerAssets(selling: xdr.Asset, buying: xdr.Asset, price: xdr.Price): {
   const buy = assetKey(buying);
   if (sell === buy) throw new InvalidOperation("offer buys and sells the same asset");
   return { sell, buy };
+}
+
+/**
+ * Clawback burns `amount` of a credit asset from `from`, reducing the issuer's
+ * liability by the same amount. Native XLM and self-clawback from the issuer
+ * are rejected by the network.
+ */
+function clawback(op: xdr.ClawbackOp): OperationEffects {
+  const { asset, issuer } = creditAsset(op.asset);
+  const amount = positive(op.amount);
+  const from = accountRef(op.from).account;
+  if (from === issuer) throw new InvalidOperation("clawback from the asset issuer");
+  return balances([
+    { account: from, asset, min: -amount, max: -amount },
+    { account: issuer, asset, min: amount, max: amount },
+  ]);
+}
+
+function creditAsset(asset: xdr.Asset): { asset: string; issuer: string } {
+  switch (asset.type) {
+    case "assetTypeNative":
+      throw new InvalidOperation("clawback of the native asset");
+    case "assetTypeCreditAlphanum4":
+      return {
+        asset: creditKey(asset.alphaNum4.assetCode.toBytes(), asset.alphaNum4.issuer),
+        issuer: accountId(asset.alphaNum4.issuer),
+      };
+    case "assetTypeCreditAlphanum12":
+      return {
+        asset: creditKey(asset.alphaNum12.assetCode.toBytes(), asset.alphaNum12.issuer),
+        issuer: accountId(asset.alphaNum12.issuer),
+      };
+    default:
+      return assertNever(asset);
+  }
+}
+
+function claimableBalanceIdHex(id: xdr.ClaimableBalanceId): string {
+  switch (id.type) {
+    case "claimableBalanceIdTypeV0": {
+      if (id.v0.toBytes().length !== 32) throw new InvalidOperation("invalid claimable balance id");
+      return hex(id.toXdr());
+    }
+    default:
+      return assertNever(id.type);
+  }
+}
+
+/**
+ * RevokeSponsorship shifts the reserve obligation of a ledger entry or signer
+ * off the current sponsor (`source`). Only the five classic ledger entry types
+ * (account, trustline, offer, data, claimableBalance) and signers can be
+ * sponsored on Stellar; all other ledger key variants are rejected.
+ */
+function revokeSponsorship(op: xdr.RevokeSponsorshipOp, source: string, index: number): AccountEffect {
+  switch (op.type) {
+    case "revokeSponsorshipSigner":
+      return {
+        kind: "revoke_sponsorship",
+        operationIndex: index,
+        account: source,
+        target: {
+          type: "signer",
+          account: accountId(op.signer.accountId),
+          signer: SignerKey.encodeSignerKey(op.signer.signerKey),
+          signerType: signerType(op.signer.signerKey),
+        },
+        baseReserves: 1,
+      };
+    case "revokeSponsorshipLedgerEntry": {
+      const key = op.ledgerKey;
+      switch (key.type) {
+        case "account":
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: { type: "account", account: accountId(key.account.accountId) },
+            baseReserves: 2,
+          };
+        case "trustline": {
+          const account = accountId(key.trustLine.accountId);
+          const asset = key.trustLine.asset;
+          switch (asset.type) {
+            case "assetTypeNative":
+              throw new InvalidOperation("trustline to the native asset");
+            case "assetTypeCreditAlphanum4":
+              return {
+                kind: "revoke_sponsorship",
+                operationIndex: index,
+                account: source,
+                target: {
+                  type: "trustline",
+                  account,
+                  asset: creditKey(asset.alphaNum4.assetCode.toBytes(), asset.alphaNum4.issuer),
+                },
+                baseReserves: 1,
+              };
+            case "assetTypeCreditAlphanum12":
+              return {
+                kind: "revoke_sponsorship",
+                operationIndex: index,
+                account: source,
+                target: {
+                  type: "trustline",
+                  account,
+                  asset: creditKey(asset.alphaNum12.assetCode.toBytes(), asset.alphaNum12.issuer),
+                },
+                baseReserves: 1,
+              };
+            case "assetTypePoolShare":
+              return {
+                kind: "revoke_sponsorship",
+                operationIndex: index,
+                account: source,
+                target: {
+                  type: "trustline_pool_share",
+                  account,
+                  liquidityPoolId: hex(asset.liquidityPoolId.toBytes()),
+                },
+                baseReserves: 2,
+              };
+            default:
+              return assertNever(asset);
+          }
+        }
+        case "offer":
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: {
+              type: "offer",
+              seller: accountId(key.offer.sellerId),
+              offerId: positive(key.offer.offerId),
+            },
+            baseReserves: 1,
+          };
+        case "data": {
+          const bytes = key.data.dataName.bytes;
+          if (bytes.length === 0 || bytes.length > 64) {
+            throw new InvalidOperation("invalid data entry name");
+          }
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: {
+              type: "data",
+              account: accountId(key.data.accountId),
+              dataNameHex: hex(bytes),
+            },
+            baseReserves: 1,
+          };
+        }
+        case "claimableBalance":
+          return {
+            kind: "revoke_sponsorship",
+            operationIndex: index,
+            account: source,
+            target: {
+              type: "claimable_balance",
+              balanceId: claimableBalanceIdHex(key.claimableBalance.balanceId),
+            },
+            baseReserves: null,
+          };
+        case "liquidityPool":
+        case "contractData":
+        case "contractCode":
+        case "configSetting":
+        case "ttl":
+          throw new InvalidOperation("ledger entry type cannot be sponsored");
+        default:
+          return assertNever(key);
+      }
+    }
+    default:
+      return assertNever(op);
+  }
 }
 
 function changeTrust(op: xdr.ChangeTrustOp, source: string, index: number): OperationEffects | null {
