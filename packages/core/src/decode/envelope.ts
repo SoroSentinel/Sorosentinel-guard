@@ -43,6 +43,8 @@ export interface AnalysisInput {
   tx: DecodedTransaction;
   /** Same order as `tx.operations`; from the transaction that is signed (inner tx for fee bumps). */
   operations: readonly xdr.Operation[];
+  /** Number of ledger keys in the signed transaction's Soroban footprint; 0 when it carries none. */
+  footprintKeyCount?: number;
 }
 
 export type AnalysisDecodeResult =
@@ -102,12 +104,14 @@ function decodeUnchecked(envelopeBase64: string, networkPassphrase: string): Ana
           operations: tx.operations.map((op, i) => decodeOperation(op, i, source)),
         },
         operations: tx.operations,
+        footprintKeyCount: 0,
       };
     }
     case "envelopeTypeTx":
       return {
         tx: { envelope: "tx", network, txHash: hex(sdkTx.hash()), ...decodeV1(env.v1.tx) },
         operations: env.v1.tx.operations,
+        footprintKeyCount: footprintKeyCount(env.v1.tx),
       };
     case "envelopeTypeTxFeeBump": {
       if (!(sdkTx instanceof FeeBumpTransaction)) {
@@ -125,10 +129,24 @@ function decodeUnchecked(envelopeBase64: string, networkPassphrase: string): Ana
           ...decodeV1(outer.innerTx.v1.tx),
         },
         operations: outer.innerTx.v1.tx.operations,
+        footprintKeyCount: footprintKeyCount(outer.innerTx.v1.tx),
       };
     }
     default:
       return assertNever(env);
+  }
+}
+
+function footprintKeyCount(tx: xdr.Transaction): number {
+  switch (tx.ext.type) {
+    case "v0":
+      return 0;
+    case "sorobanData": {
+      const footprint = tx.ext.sorobanData.resources.footprint;
+      return footprint.readOnly.length + footprint.readWrite.length;
+    }
+    default:
+      return assertNever(tx.ext);
   }
 }
 
