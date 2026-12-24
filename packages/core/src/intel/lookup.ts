@@ -80,6 +80,10 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
       case "claim_claimable_balance":
       case "liquidity_pool_deposit":
       case "pool_withdraw":
+      case "manage_data":
+      case "bump_sequence":
+      case "extend_footprint_ttl":
+      case "restore_footprint":
         break;
       case "sponsorship":
         if (e.sponsored !== null) addAccount(e.sponsored, "balance");

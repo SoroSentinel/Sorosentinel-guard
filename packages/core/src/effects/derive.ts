@@ -35,6 +35,7 @@ export function deriveEffects(input: AnalysisInput, contract?: ContractEffects):
   const accountEffects: AccountEffect[] = [];
   const uncovered: UncoveredOperation[] = [];
 
+  const footprintKeyCount = input.footprintKeyCount ?? 0;
   input.operations.forEach((op, index) => {
     const source = input.tx.operations[index]?.source.account ?? input.tx.source.account;
     if (op.body.type === "invokeHostFunction" && contract !== undefined) {
@@ -43,7 +44,7 @@ export function deriveEffects(input: AnalysisInput, contract?: ContractEffects):
       return;
     }
     try {
-      const e = operationEffects(op.body, source, index);
+      const e = operationEffects(op.body, source, index, footprintKeyCount);
       if (e === null) {
         uncovered.push({ index, reason: "not_derived_yet" });
       } else {
@@ -101,7 +102,7 @@ const balances = (deltas: LedgerDelta[]): OperationEffects => ({ deltas, account
 const changes = (account: AccountEffect[]): OperationEffects => ({ deltas: [], account });
 
 /** Returns null when effects for this operation type are not derived yet. */
-function operationEffects(body: xdr.OperationBody, source: string, index: number): OperationEffects | null {
+function operationEffects(body: xdr.OperationBody, source: string, index: number, footprintKeyCount: number): OperationEffects | null {
   switch (body.type) {
     case "payment": {
       const op = body.paymentOp;
@@ -223,6 +224,42 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
         { kind: "trustline_flags", operationIndex: index, account: source, trustor: accountId(op.trustor), asset: assetKey(op.asset), set: op.setFlags, clear: op.clearFlags },
       ]);
     }
+    case "manageData": {
+      // Data name and value are hostile bytes; only the name is surfaced (raw hex,
+      // sanitized at display time) and the value itself is never copied out.
+      const op = body.manageDataOp;
+      const bytes = op.dataName.bytes;
+      if (bytes.length === 0 || bytes.length > 64) throw new InvalidOperation("invalid data entry name");
+      return changes([
+        {
+          kind: "manage_data",
+          operationIndex: index,
+          account: source,
+          dataNameHex: hex(bytes),
+          change: op.dataValue === null ? "delete" : "set",
+        },
+      ]);
+    }
+    case "bumpSequence": {
+      const op = body.bumpSequenceOp;
+      if (op.bumpTo < 0n) throw new InvalidOperation("negative sequence number");
+      return changes([{ kind: "bump_sequence", operationIndex: index, account: source, bumpTo: op.bumpTo }]);
+    }
+    case "extendFootprintTtl": {
+      const op = body.extendFootprintTtlOp;
+      return changes([
+        {
+          kind: "extend_footprint_ttl",
+          operationIndex: index,
+          account: source,
+          extendTo: op.extendTo,
+          footprintKeyCount,
+        },
+      ]);
+    }
+    case "restoreFootprint":
+      // Restoring moves no balance: it restores the archived entries in the transaction footprint.
+      return changes([{ kind: "restore_footprint", operationIndex: index, account: source, footprintKeyCount }]);
     case "liquidityPoolWithdraw": {
       // Burns exactly `amount` pool shares for at least minAmountA/minAmountB of the
       // two pool assets. The pool's asset pair needs ledger data, so only the pool
@@ -242,11 +279,7 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     }
     case "allowTrust":
     case "inflation":
-    case "manageData":
-    case "bumpSequence":
     case "invokeHostFunction":
-    case "extendFootprintTtl":
-    case "restoreFootprint":
       return null;
     default:
       return assertNever(body);

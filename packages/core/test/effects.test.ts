@@ -5,6 +5,8 @@ import {
   Keypair,
   MuxedAccount,
   Networks,
+  Operation,
+  SorobanDataBuilder,
   StrKey,
   TransactionBuilder,
   decodeAddressToMuxedAccount,
@@ -12,7 +14,7 @@ import {
 } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
-import { decodeForAnalysis, deriveEffects } from "../src/index.ts";
+import { decodeForAnalysis, deriveEffects, sanitizeHexBytes } from "../src/index.ts";
 import type { BalanceEffect, EffectsResult } from "../src/index.ts";
 
 const FIXTURES = new URL("../../../fixtures/tx/", import.meta.url);
@@ -241,13 +243,120 @@ describe("balance effects", () => {
   });
 
   it("operations without derived effects are listed as uncovered", () => {
-    for (const f of ["benign/invoke_contract.json", "benign/manage_data_decode_only.json", "benign/decode_only_bump_sequence.json"]) {
+    for (const f of ["benign/invoke_contract.json", "benign/decode_only_allow_trust.json", "benign/decode_only_inflation.json"]) {
       expect(effectsOf(f).uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
     }
   });
 
   it("is deterministic", () => {
     expect(effectsOf("hostile/op_source_other_account.json")).toEqual(effectsOf("hostile/op_source_other_account.json"));
+  });
+});
+
+const toHex = (text: string): string =>
+  Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, "0")).join("");
+
+describe("state and maintenance effects", () => {
+  function effectsOfTx(tx: ReturnType<TransactionBuilder["build"]>): EffectsResult {
+    const res = decodeForAnalysis(tx.toXDR(), Networks.TESTNET);
+    if (!res.ok) throw new Error(res.reason);
+    return deriveEffects(res.input);
+  }
+
+  it("manageData set surfaces the key name and set change, with no balance transfer", () => {
+    expect(effectsOf("benign/manage_data_decode_only.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [{ kind: "manage_data", operationIndex: 0, account: S, dataNameHex: "6b", change: "set" }],
+      uncovered: [],
+    });
+  });
+
+  it("manageData delete reports change delete and never emits a balance delta", () => {
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(Operation.manageData({ name: "cfg.memo_required", value: null }))
+      .build();
+    const r = effectsOfTx(tx);
+    expect(r).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        { kind: "manage_data", operationIndex: 0, account: S, dataNameHex: toHex("cfg.memo_required"), change: "delete" },
+      ],
+      uncovered: [],
+    });
+  });
+
+  it("manageData key with control and bidi characters is stored raw hex and sanitized for display", () => {
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(Operation.manageData({ name: `pay\u202epal\u0000`, value: "x" }))
+      .build();
+    const effect = effectsOfTx(tx).accountEffects[0];
+    expect(effect?.kind).toBe("manage_data");
+    if (effect?.kind !== "manage_data") throw new Error("expected manage_data effect");
+    expect(effect.dataNameHex).toBe(toHex(`pay\u202epal\u0000`));
+    expect(sanitizeHexBytes(effect.dataNameHex)).toBe("paypal");
+  });
+
+  it("bumpSequence captures bumpTo as an exact bigint without loss", () => {
+    expect(effectsOf("benign/decode_only_bump_sequence.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [{ kind: "bump_sequence", operationIndex: 0, account: S, bumpTo: 123_456_800n }],
+      uncovered: [],
+    });
+    const max = 2n ** 63n - 1n;
+    const tx = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(Operation.bumpSequence({ bumpTo: max.toString() }))
+      .build();
+    expect(effectsOfTx(tx).accountEffects).toEqual([
+      { kind: "bump_sequence", operationIndex: 0, account: S, bumpTo: max },
+    ]);
+  });
+
+  it("extendFootprintTtl surfaces extendTo and the footprint key count, with no balance transfer", () => {
+    expect(effectsOf("benign/decode_only_extend_footprint_ttl.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [
+        { kind: "extend_footprint_ttl", operationIndex: 0, account: S, extendTo: 100_000, footprintKeyCount: 0 },
+      ],
+      uncovered: [],
+    });
+  });
+
+  it("restoreFootprint surfaces the footprint key count, with no balance transfer", () => {
+    expect(effectsOf("benign/decode_only_restore_footprint.json")).toEqual({
+      effects: [eff(S, "native", -100n, 0n)],
+      accountEffects: [{ kind: "restore_footprint", operationIndex: 0, account: S, footprintKeyCount: 0 }],
+      uncovered: [],
+    });
+  });
+
+  it("counts both read-only and read-write keys from the signed transaction footprint", () => {
+    const ledgerKey = (n: number) =>
+      xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: key(n).xdrAccountId() }));
+    const sorobanData = new SorobanDataBuilder()
+      .setFootprint([ledgerKey(2), ledgerKey(3)], [ledgerKey(4)])
+      .setResourceFee("0")
+      .build();
+
+    const extend = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(Operation.extendFootprintTtl({ extendTo: 5_000 }))
+      .setSorobanData(sorobanData)
+      .build();
+    expect(effectsOfTx(extend).accountEffects).toEqual([
+      { kind: "extend_footprint_ttl", operationIndex: 0, account: S, extendTo: 5_000, footprintKeyCount: 3 },
+    ]);
+
+    const restore = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+      .setTimebounds(0, 1)
+      .addOperation(Operation.restoreFootprint({}))
+      .setSorobanData(sorobanData)
+      .build();
+    expect(effectsOfTx(restore).accountEffects).toEqual([
+      { kind: "restore_footprint", operationIndex: 0, account: S, footprintKeyCount: 3 },
+    ]);
   });
 });
 
@@ -374,6 +483,10 @@ describe("hostile operations", () => {
       new xdr.CreateClaimableBalanceOp({ asset: native(), amount: 0n, claimants: [
         xdr.Claimant.claimantTypeV0(new xdr.ClaimantV0({ destination: key(2).xdrAccountId(), predicate: xdr.ClaimPredicate.claimPredicateUnconditional() })),
       ] })))],
+    ["manageData with an empty key name", () => rawOp(xdr.OperationBody.manageData(
+      new xdr.ManageDataOp({ dataName: "", dataValue: new Uint8Array([0x76]) })))],
+    ["bumpSequence with a negative sequence number", () => rawOp(xdr.OperationBody.bumpSequence(
+      new xdr.BumpSequenceOp({ bumpTo: -1n })))],
   ])("%s is invalid, never a clean effect", (_n, build) => {
     const res = build();
     if (!res.ok) throw new Error(res.reason);
@@ -462,6 +575,7 @@ describe("hostile operations", () => {
     const r = deriveEffects(res.input);
     expect(r.effects).toEqual([eff(S, "native", -200n, 0n)]);
     expect(r.accountEffects).toEqual([
+      { kind: "bump_sequence", operationIndex: 0, account: S, bumpTo: 2n },
       {
         kind: "clawback_claimable_balance",
         operationIndex: 1,
@@ -470,7 +584,7 @@ describe("hostile operations", () => {
         amount: "not_checked",
       },
     ]);
-    expect(r.uncovered).toEqual([{ index: 0, reason: "not_derived_yet" }]);
+    expect(r.uncovered).toEqual([]);
   });
 
   it("claimClaimableBalance attributes its own muxed operation source and preserves operationIndex", () => {

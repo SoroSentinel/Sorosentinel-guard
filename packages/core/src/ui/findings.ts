@@ -461,6 +461,20 @@ function accountEffectFields(e: AccountEffect): [string, string][] {
         ["flags_set", String(e.set)],
         ["flags_clear", String(e.clear)],
       ];
+    case "manage_data":
+      return [
+        ["data_name", sanitizeHexBytes(e.dataNameHex)],
+        ["change", e.change],
+      ];
+    case "bump_sequence":
+      return [["bump_to", e.bumpTo.toString()]];
+    case "extend_footprint_ttl":
+      return [
+        ["extend_to_ledgers", String(e.extendTo)],
+        ["footprint_key_count", String(e.footprintKeyCount)],
+      ];
+    case "restore_footprint":
+      return [["footprint_key_count", String(e.footprintKeyCount)]];
     case "revoke_sponsorship": {
       const out: [string, string][] = [["target_type", e.target.type]];
       switch (e.target.type) {

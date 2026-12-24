@@ -69,6 +69,7 @@ describe("drips: anitahhhh", () => {
       .build();
     const r = analyze(tx.toXDR(), { networkPassphrase: Networks.TESTNET });
     expect(r.effects.find((e) => e.account === S && e.asset === "native")?.deltaMin).toBe(-2_000_000_000n);
-    expect(r.notChecked).toContain("NC-OPERATION-EFFECTS");
+    expect(r.notChecked).not.toContain("NC-OPERATION-EFFECTS");
+    expect(r.accountEffects).toContainEqual({ kind: "bump_sequence", operationIndex: 0, account: S, bumpTo: 2n });
   });
 });
