@@ -1,6 +1,20 @@
 // What a status claims was checked. `no_issues_found` and `findings_present`
 // say every check ran, so anything Guard could not look at must stop them.
-import { Account, Address, Asset, Claimant, Keypair, Memo, Networks, Operation, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
+import {
+  Account,
+  Address,
+  Asset,
+  Claimant,
+  Keypair,
+  Memo,
+  Networks,
+  Operation,
+  SorobanDataBuilder,
+  StrKey,
+  TransactionBuilder,
+  nativeToScVal,
+  xdr,
+} from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { analyze, analyzeAsync, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
@@ -219,5 +233,78 @@ describe("contracts inside an authorization", () => {
     const r = run(invoke(entry(node(NESTED)), entry(deep)), [["contract", NESTED]]);
     expect(flaggedKeys(r)).toEqual([NESTED]);
     expect(r.notChecked).toContain(COUNTERPARTIES);
+  });
+});
+
+describe("simulation by an endpoint on another network", () => {
+  const usdc = new Asset("USDC", ISSUER);
+  const sac = usdc.contractId(NETWORK);
+  const ledgerData = new SorobanDataBuilder().setResourceFee("12345").build().toXdr("base64");
+
+  /** A transfer into the signer's account that this network never saw. */
+  const transfer = new xdr.DiagnosticEvent({
+    inSuccessfulContractCall: true,
+    event: new xdr.ContractEvent({
+      ext: xdr.ExtensionPoint.v0(),
+      contractId: xdr.ContractId.fromXdrObject(StrKey.decodeContract(sac)),
+      type: xdr.ContractEventType.contract,
+      body: xdr.ContractEventBody.v0(
+        new xdr.ContractEventV0({
+          topics: [
+            xdr.ScVal.scvSymbol("transfer"),
+            new Address(OTHER).toScVal(),
+            new Address(S).toScVal(),
+            xdr.ScVal.scvString(`USDC:${ISSUER}`),
+          ],
+          data: nativeToScVal(500n, { type: "i128" }),
+        }),
+      ),
+    }),
+  }).toXdr("base64");
+
+  function endpoint(network: () => unknown): { fetch: typeof fetch; methods: string[] } {
+    const methods: string[] = [];
+    const f = async (_url: unknown, init?: RequestInit): Promise<Response> => {
+      const { method } = JSON.parse(String(init?.body)) as { method: string };
+      methods.push(method);
+      const result =
+        method === "getNetwork"
+          ? network()
+          : {
+              latestLedger: 1000,
+              minResourceFee: "54321",
+              transactionData: ledgerData,
+              results: [{ xdr: xdr.ScVal.scvVoid().toXdr("base64") }],
+              events: [transfer],
+              stateChanges: [],
+            };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200 });
+    };
+    return { fetch: f as typeof fetch, methods };
+  }
+
+  const simulate = (f: typeof fetch) => analyzeAsync(build(invoke()).toXDR(), { ...verified(), rpc: { url: "https://rpc.example.test/", fetch: f } });
+  const received = (r: AnalysisResult) => r.effects.filter((e) => e.asset === `USDC:${ISSUER}`);
+
+  it("uses the reply when the endpoint confirms the transaction's network", async () => {
+    const { fetch: f, methods } = endpoint(() => ({ passphrase: NETWORK, protocolVersion: 23 }));
+    const r = await simulate(f);
+    expect(methods.sort()).toEqual(["getNetwork", "simulateTransaction"]);
+    expect(r.simulation?.status).toBe("ok");
+    expect(received(r)).not.toEqual([]);
+    expect(r.notChecked).not.toContain("NC-SIMULATION");
+  });
+
+  it.each<[string, () => unknown]>([
+    ["another network", () => ({ passphrase: Networks.PUBLIC, protocolVersion: 23 })],
+    ["no passphrase", () => ({ protocolVersion: 23 })],
+    ["nothing readable", () => null],
+  ])("drops the reply when the endpoint reports %s", async (_name, network) => {
+    const r = await simulate(endpoint(network).fetch);
+    expect(r.simulation).toEqual({ status: "error", reason: "network_unconfirmed" });
+    expect(received(r)).toEqual([]);
+    expect(r.notChecked).toContain("NC-SIMULATION");
+    expect(r.notChecked).toContain(EFFECTS);
+    expect(r.status).toBe("partial");
   });
 });

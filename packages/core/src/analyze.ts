@@ -17,6 +17,7 @@ import { networkUnknown, networkUnknownFinding } from "./rules/network-unknown.t
 import { noExpiry } from "./rules/no-expiry.ts";
 import { signerAdded } from "./rules/signer-added.ts";
 import { orderFindings, type Finding, type Rule, type RuleContext } from "./rules/types.ts";
+import { servesNetwork } from "./rpc/network.ts";
 import { runSimulation, type RpcConfig, type SimulationOutcome } from "./simulate/simulate.ts";
 
 export type AnalysisStatus = "findings_present" | "no_issues_found" | "partial" | "unanalyzable";
@@ -247,8 +248,10 @@ async function simulate(
 
   // Re-encoded from the decoded envelope: the endpoint simulates exactly what was analyzed.
   const envelope = xdr.TransactionEnvelope.fromXdr(envelopeBase64, "base64").toXdr("base64");
-  const { outcome, trace } = await runSimulation(envelope, ctx.rpc);
+  const [{ outcome, trace }, sameNetwork] = await Promise.all([runSimulation(envelope, ctx.rpc), servesNetwork(ctx.rpc, ctx.networkPassphrase)]);
   if (outcome.status !== "ok" || trace === null) return { outcome, simulated: null };
+  // On another network the same contract address can hold other code and other balances, or none.
+  if (!sameNetwork) return { outcome: { status: "error", reason: "network_unconfirmed" }, simulated: null };
 
   // The network allows one invocation per transaction; anything else is not attributed.
   const contract = invocations === 1 ? contractEffects(trace, ctx.networkPassphrase) : undefined;

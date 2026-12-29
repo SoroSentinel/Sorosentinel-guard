@@ -264,7 +264,7 @@ The `notChecked` codes you'll see:
 - `NC-EXECUTION-TIME`, always present, because behaviour when the transaction lands can differ from what was simulated
 - `NC-COUNTERPARTY-SIGNALS`, unless Intel has an answer for every asset, account and contract. Its detectors cover assets only so far, so a transaction that names another account or a contract is `partial` at best, even with a verified snapshot
 - `NC-OPERATION-EFFECTS`, when an operation's balance changes can't be worked out in full. That includes operations whose asset or amount is only on the ledger: account merges, claims and clawbacks of claimable balances, and liquidity-pool deposits and withdrawals. What is known about them is still listed
-- `NC-SIMULATION`
+- `NC-SIMULATION`, when a contract call wasn't simulated, or the RPC endpoint didn't confirm that it serves the transaction's network
 - `NC-NETWORK-COVERAGE`
 - `NC-MEMO-REQUIRED`
 

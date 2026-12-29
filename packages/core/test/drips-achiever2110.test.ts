@@ -72,13 +72,16 @@ describe("drips: achiever2110", () => {
     const invoke = load("benign/invoke_contract.json");
     const contract = new Contract(StrKey.encodeContract(new Uint8Array(32).fill(7)));
     const txData = new SorobanDataBuilder().setFootprint([contract.getFootprint()], []).setResourceFee("1").build().toXdr("base64");
-    const f = (async () => ok({
-      latestLedger: 1000,
-      minResourceFee: "1",
-      transactionData: txData,
-      results: [{ xdr: xdr.ScVal.scvVoid().toXdr("base64") }],
-      events: ["not-valid-xdr"],
-    })) as unknown as typeof fetch;
+    const f = (async (_url: unknown, init?: RequestInit) =>
+      String(init?.body).includes('"getNetwork"')
+        ? ok({ passphrase: invoke.network_passphrase })
+        : ok({
+            latestLedger: 1000,
+            minResourceFee: "1",
+            transactionData: txData,
+            results: [{ xdr: xdr.ScVal.scvVoid().toXdr("base64") }],
+            events: ["not-valid-xdr"],
+          })) as unknown as typeof fetch;
     const r = await analyzeAsync(invoke.xdr, ctx(f, invoke.network_passphrase));
     expect(r.status).toBe("partial");
     expect(r.notChecked.some((c) => c === "NC-SIMULATION" || c === "NC-OPERATION-EFFECTS")).toBe(true);
