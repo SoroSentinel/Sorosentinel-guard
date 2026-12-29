@@ -27,7 +27,9 @@ sorosentinel snapshot fetch --pin snapshot-2026=<G… or 64 hex>
 The package is published as `sorosentinel.tgz` on this repo's
 [GitHub releases](https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest),
 not on the npm registry; npm installs it straight from the URL. Each release
-lists the file's SHA-256. From a clone you can also run
+lists the file's SHA-256, and releases after 0.2.0 carry build provenance: `gh
+attestation verify sorosentinel.tgz --repo SoroSentinel/Sorosentinel-guard`
+shows that this repo's release workflow built the file. From a clone you can also run
 `node packages/cli/src/bin.ts …` (Node 22.18+ and 23.6+ run the TypeScript
 directly; on 22.12 to 22.17, add `--experimental-strip-types`).
 
@@ -45,9 +47,11 @@ make package-check    # packs it, installs the tarball in an empty folder, runs 
 
 To release, bump `version` in `packages/cli/package.json` and `VERSION` in
 `src/check.ts` (the build fails if they differ), merge, then push a tag
-`cli-v<version>` on that commit. `.github/workflows/cli-release.yml` checks the
-tag matches, runs `make verify` and `make package-check`, and attaches
-`sorosentinel.tgz` with its SHA-256 to a new GitHub release marked latest.
+`cli-v<version>` on that commit. `.github/workflows/cli-release.yml` checks that
+the tag matches and that its commit is on `main`, and runs `make verify` and
+`make package-check`. A second job, which runs no project or dependency code,
+signs the provenance and attaches `sorosentinel.tgz` with its SHA-256 to a new
+GitHub release marked latest.
 
 The build bundles the CLI, the MCP server and guard-core into plain ESM. It
 stops with an error if a `.ts` or workspace import is left over, if a file

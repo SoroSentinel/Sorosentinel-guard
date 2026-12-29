@@ -4,8 +4,14 @@
 #
 # To release: bump packages/cli/package.json "version" (and the CLI's VERSION,
 # which `make package` checks against it), merge, then push a tag
-# `cli-v<version>` on that commit. The tag must match the version, or the job
-# stops before building anything.
+# `cli-v<version>` on that commit. The tag must match the version and point at a
+# commit that is on main, or the job stops before building anything.
+#
+# Two jobs, because the build runs the code of every npm dependency: `build`
+# can only read, and `release`, which can publish and sign, runs none of it.
+# actions/attest-build-provenance (approved 2026-11-02 for Intel and Scan) signs
+# a SLSA build provenance attestation. Verify a download with:
+#   gh attestation verify sorosentinel.tgz --repo SoroSentinel/Sorosentinel-guard
 name: cli-release
 
 on:
@@ -20,12 +26,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # create the release and upload the asset; nothing else
+      contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tagged commit is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          git fetch origin main
+          tag_commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          if [ "$(git rev-parse HEAD)" != "$tag_commit" ]; then
+            echo "Error: checked-out commit is not the commit tag $TAG points to" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$tag_commit" origin/main || {
+            echo "Error: tag $TAG is not on origin/main" >&2
+            exit 1
+          }
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -49,18 +77,51 @@ jobs:
       - run: make package-check
 
       - name: Pack
+        id: pack
         run: |
+          set -eu
           cd packages/cli/dist
           npm pack --pack-destination "$RUNNER_TEMP"
           mv "$RUNNER_TEMP"/sorosentinel-*.tgz "$RUNNER_TEMP/sorosentinel.tgz"
-          sha256sum "$RUNNER_TEMP/sorosentinel.tgz" | cut -d' ' -f1 > "$RUNNER_TEMP/sha256"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/sorosentinel.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sorosentinel-tgz
+          path: ${{ runner.temp }}/sorosentinel.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload the asset
+      id-token: write # sign the provenance attestation (Sigstore)
+      attestations: write # store the attestation on GitHub
+      actions: read # download the package the build job uploaded
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
+      SHA256: ${{ needs.build.outputs.sha256 }}
+    steps:
+      - name: Download exactly what the build job packed
+        run: |
+          set -eu
+          gh run download "$GITHUB_RUN_ID" --name sorosentinel-tgz --dir "$RUNNER_TEMP" --repo "$REPO"
+          printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/sorosentinel.tgz" | sha256sum --check --strict
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/sorosentinel.tgz
 
       - name: Create the release
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
+          set -eu
+          cp "$BUNDLE" "$RUNNER_TEMP/sorosentinel.sigstore.json"
           url="https://github.com/$REPO/releases/latest/download/sorosentinel.tgz"
           {
             echo "The \`sorosentinel\` command-line tool and MCP server, built from \`${GITHUB_SHA::7}\`. It installs from this release; the npm registry is not used."
@@ -70,10 +131,12 @@ jobs:
             echo "sorosentinel check -f tx.txt"
             echo '```'
             echo
-            echo "Needs Node 22.12 or later. SHA-256 of \`sorosentinel.tgz\`: \`$(cat "$RUNNER_TEMP/sha256")\`"
+            echo "Needs Node 22.12 or later. SHA-256 of \`sorosentinel.tgz\`: \`$SHA256\`"
+            echo
+            echo "To check that this workflow built a download: \`gh attestation verify sorosentinel.tgz --repo $REPO\`"
             echo
             echo "\`make verify\` and \`make package-check\` passed in this run before upload. See CHANGELOG.md for what changed."
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" "$RUNNER_TEMP/sorosentinel.tgz" \
+          gh release create "$TAG" "$RUNNER_TEMP/sorosentinel.tgz" "$RUNNER_TEMP/sorosentinel.sigstore.json" \
             --repo "$REPO" --title "sorosentinel CLI ${TAG#cli-v}" \
             --notes-file "$RUNNER_TEMP/notes.md" --latest --verify-tag

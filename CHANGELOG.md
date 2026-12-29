@@ -4,6 +4,7 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- CLI releases: `cli-release` only builds a tag whose commit is on `main`, builds in a job that can only read, and signs build provenance in a separate job that runs no dependency code. Check a download with `gh attestation verify sorosentinel.tgz --repo SoroSentinel/Sorosentinel-guard`.
 - Fixed: `analyzeAsync` uses a simulation only after the RPC endpoint confirms, with `getNetwork`, that it serves the transaction's network. Otherwise `simulation` is `{ status: "error", reason: "network_unconfirmed" }` and `NC-SIMULATION` stays. The CLI already checked this; SDK integrators did not get it. One more small request per contract call.
 - Fixed: every contract inside a transaction's authorization entries is looked up, at any depth, not only the contract it calls. An authorization too large to read, or one that creates a contract, leaves `NC-COUNTERPARTY-SIGNALS`.
 - Fixed: `createClaimableBalance` now shows who can claim the balance (`create_claimable_balance`, with each claimant and whether the claim has conditions). Claimants are looked up like any other counterparty and checked against the address book; before, only the sender's loss was shown.
