@@ -21,7 +21,8 @@ const key = (b: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(b)
 const ACCOUNT = key(1).publicKey();
 const SIGNER = key(2).publicKey();
 const RPC = "https://rpc.example";
-const AS = "https://hooks.example/events";
+/** Webhook services put the secret in the path or the query. */
+const AS = "https://hooks.example/events/T0K3N?key=s3cret";
 const STATE = "/state/watch.json";
 
 const publicKey = (g: string) => xdr.PublicKey.publicKeyTypeEd25519(StrKey.decodeEd25519PublicKey(g));
@@ -307,6 +308,9 @@ describe("sorosentinel watch", () => {
     expect(r.requests.filter((b) => b.includes('"event":"baseline"'))).toHaveLength(3);
     expect(live).toContain("webhook_failed");
     expect(live).toContain("polling continues");
+    // The line names the host, never the part of the URL that is a secret.
+    expect(live).toContain("hooks.example");
+    for (const secret of ["T0K3N", "s3cret"]) expect(live + r.out + r.err).not.toContain(secret);
   });
 
   it("runs --exec with the event on stdin and no arguments", async () => {

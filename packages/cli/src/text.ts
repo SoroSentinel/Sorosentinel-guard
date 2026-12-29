@@ -422,7 +422,7 @@ export const WATCH = {
   recovered: "The endpoint answers again; watching resumed.",
   historyGap: (missed: number) => `The ledger advanced ${missed} ledgers since the last poll, beyond the endpoint's retention window; changes in that gap may be missed.`,
   accountMissing: "No account ledger entry at this address; it may have been merged. Watching continues.",
-  webhookFailed: (url: string, attempts: number) => `Could not deliver an event to ${url} after ${attempts} attempts; polling continues.`,
+  webhookFailed: (host: string, attempts: number) => `Could not deliver an event to ${host} after ${attempts} attempts; polling continues.`,
   execFailed: (cmd: string) => `Could not run ${cmd}; polling continues.`,
 } as const;
 

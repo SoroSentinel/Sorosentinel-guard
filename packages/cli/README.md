@@ -194,7 +194,8 @@ If the ledger moves past RPC's retention window between polls, it emits
 (maybe merged) is reported and polling continues.
 
 `--webhook <https url>` POSTs each event (https only) with retries and backoff
-and never blocks polling; a delivery failure is reported as `webhook_failed`.
+and never blocks polling; a delivery failure is reported as `webhook_failed`,
+which names the webhook's host but not the rest of its URL.
 `--exec <path>` runs one program per event with the event on stdin and no
 arguments (no shell). An `S…` seed is refused everywhere and never echoed.
 
