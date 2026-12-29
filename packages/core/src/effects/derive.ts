@@ -5,13 +5,15 @@ import { accountRef } from "../decode/account.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import { InvalidOperation, accountId, assetKey, creditKey } from "./asset.ts";
 import type { ContractEffects, Delta } from "./contract.ts";
-import type { AccountEffect, BalanceEffect, EffectsResult, PoolPrice, SignerType, UncoveredOperation } from "./types.ts";
+import type { AccountEffect, BalanceEffect, EffectsResult, PoolPrice, SignerType, UncoveredOperation, UncoveredReason } from "./types.ts";
 
 type LedgerDelta = Omit<Delta, "assurance">;
 
 interface OperationEffects {
   deltas: LedgerDelta[];
   account: AccountEffect[];
+  /** Set when the effects say less than the operation does. */
+  uncovered?: UncoveredReason;
 }
 
 // TODO(verify): the network rejects weights and thresholds above 255 (SetOptions
@@ -28,7 +30,9 @@ const MAX_WEIGHT = 255;
  * setTrustLineFlags). With `contract`, the effects of the
  * transaction's single invokeHostFunction come from its simulation and it
  * stays uncovered unless they are complete. Every other operation is listed in
- * `uncovered`, so callers can never mistake missing effects for none.
+ * `uncovered`, and so is one whose asset or amount only the ledger knows
+ * (accountMerge, claims and clawbacks of claimable balances, pool deposits and
+ * withdrawals), so callers can never mistake missing effects for none.
  */
 export function deriveEffects(input: AnalysisInput, contract?: ContractEffects): EffectsResult {
   const deltas: Delta[] = [{ ...feeDelta(input), assurance: "ledger" }];
@@ -50,6 +54,7 @@ export function deriveEffects(input: AnalysisInput, contract?: ContractEffects):
       } else {
         deltas.push(...e.deltas.map((d): Delta => ({ ...d, assurance: "ledger" })));
         accountEffects.push(...e.account);
+        if (e.uncovered !== undefined) uncovered.push({ index, reason: e.uncovered });
       }
     } catch (err) {
       if (!(err instanceof InvalidOperation)) throw err;
@@ -100,6 +105,8 @@ function feeDelta(input: AnalysisInput): LedgerDelta {
 
 const balances = (deltas: LedgerDelta[]): OperationEffects => ({ deltas, account: [] });
 const changes = (account: AccountEffect[]): OperationEffects => ({ deltas: [], account });
+/** Moves a balance whose asset or amount is only in a ledger entry: shown, but never a complete effect. */
+const ledgerOnly = (effect: AccountEffect): OperationEffects => ({ ...changes([effect]), uncovered: "ledger_data_needed" });
 
 /** Returns null when effects for this operation type are not derived yet. */
 function operationEffects(body: xdr.OperationBody, source: string, index: number, footprintKeyCount: number): OperationEffects | null {
@@ -148,7 +155,7 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     case "accountMerge":
       // The entire native balance moves; its amount is unknown without ledger data,
       // so it is a merge effect, not a balance effect.
-      return changes([{ kind: "merge", operationIndex: index, account: source, destination: accountRef(body.destination).account }]);
+      return ledgerOnly({ kind: "merge", operationIndex: index, account: source, destination: accountRef(body.destination).account });
     case "manageSellOffer": {
       const op = body.manageSellOfferOp;
       return sellOffer(source, op.selling, op.buying, op.amount, op.price, op.offerId);
@@ -172,42 +179,40 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
     case "clawback":
       return clawback(body.clawbackOp);
     case "clawbackClaimableBalance":
-      return changes([
-        {
-          kind: "clawback_claimable_balance",
-          operationIndex: index,
-          account: source,
-          balanceId: claimableBalanceIdHex(body.clawbackClaimableBalanceOp.balanceId),
-          amount: "not_checked",
-        },
-      ]);
+      return ledgerOnly({
+        kind: "clawback_claimable_balance",
+        operationIndex: index,
+        account: source,
+        balanceId: claimableBalanceIdHex(body.clawbackClaimableBalanceOp.balanceId),
+        amount: "not_checked",
+      });
     case "claimClaimableBalance":
       // The claimed asset and amount exist only on-chain; never emit a 0 balance delta.
-      return changes([
-        {
-          kind: "claim_claimable_balance",
-          operationIndex: index,
-          account: source,
-          balanceId: claimableBalanceIdHex(body.claimClaimableBalanceOp.balanceId),
-          amount: "not_checked",
-        },
-      ]);
-    case "revokeSponsorship":
-      return changes([revokeSponsorship(body.revokeSponsorshipOp, source, index)]);
+      return ledgerOnly({
+        kind: "claim_claimable_balance",
+        operationIndex: index,
+        account: source,
+        balanceId: claimableBalanceIdHex(body.claimClaimableBalanceOp.balanceId),
+        amount: "not_checked",
+      });
+    case "revokeSponsorship": {
+      const effect = revokeSponsorship(body.revokeSponsorshipOp, source, index);
+      // The reserves of a claimable balance depend on its number of claimants.
+      return effect.baseReserves === null ? ledgerOnly(effect) : changes([effect]);
+    }
     case "liquidityPoolDeposit": {
+      // The pool's asset pair needs ledger data, so the maximums cannot be tied to an asset.
       const op = body.liquidityPoolDepositOp;
-      return changes([
-        {
-          kind: "liquidity_pool_deposit",
-          operationIndex: index,
-          account: source,
-          poolId: hex(op.liquidityPoolId.toBytes()),
-          maxAmountA: positive(op.maxAmountA),
-          maxAmountB: positive(op.maxAmountB),
-          minPrice: poolPrice(op.minPrice),
-          maxPrice: poolPrice(op.maxPrice),
-        },
-      ]);
+      return ledgerOnly({
+        kind: "liquidity_pool_deposit",
+        operationIndex: index,
+        account: source,
+        poolId: hex(op.liquidityPoolId.toBytes()),
+        maxAmountA: positive(op.maxAmountA),
+        maxAmountB: positive(op.maxAmountB),
+        minPrice: poolPrice(op.minPrice),
+        maxPrice: poolPrice(op.maxPrice),
+      });
     }
     case "beginSponsoringFutureReserves": {
       // The source sponsors the reserves of `sponsoredId` until a matching end.
@@ -265,17 +270,15 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       // two pool assets. The pool's asset pair needs ledger data, so only the pool
       // id, the share outflow and the minimum received bounds are derived.
       const op = body.liquidityPoolWithdrawOp;
-      return changes([
-        {
-          kind: "pool_withdraw",
-          operationIndex: index,
-          account: source,
-          poolId: hex(op.liquidityPoolId.toBytes()),
-          sharesIn: positive(op.amount),
-          minAmountA: nonNegative(op.minAmountA),
-          minAmountB: nonNegative(op.minAmountB),
-        },
-      ]);
+      return ledgerOnly({
+        kind: "pool_withdraw",
+        operationIndex: index,
+        account: source,
+        poolId: hex(op.liquidityPoolId.toBytes()),
+        sharesIn: positive(op.amount),
+        minAmountA: nonNegative(op.minAmountA),
+        minAmountB: nonNegative(op.minAmountB),
+      });
     }
     case "allowTrust":
     case "inflation":
@@ -397,7 +400,7 @@ function claimableBalanceIdHex(id: xdr.ClaimableBalanceId): string {
  * (account, trustline, offer, data, claimableBalance) and signers can be
  * sponsored on Stellar; all other ledger key variants are rejected.
  */
-function revokeSponsorship(op: xdr.RevokeSponsorshipOp, source: string, index: number): AccountEffect {
+function revokeSponsorship(op: xdr.RevokeSponsorshipOp, source: string, index: number): Extract<AccountEffect, { kind: "revoke_sponsorship" }> {
   switch (op.type) {
     case "revokeSponsorshipSigner":
       return {

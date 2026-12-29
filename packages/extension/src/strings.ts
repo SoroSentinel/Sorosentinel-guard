@@ -153,7 +153,7 @@ export const T = {
       "To check assets, provide a verified snapshot in Settings, or paste one. Intel has no data about accounts or contracts yet.",
     "NC-SIMULATION": "This extension does not use an RPC endpoint, so invocations are never simulated.",
     "NC-MEMO-REQUIRED": "This extension does not use an RPC endpoint, so the destinations' data entries were not read.",
-    "NC-OPERATION-EFFECTS": "The extension cannot derive effects for this operation.",
+    "NC-OPERATION-EFFECTS": "The transaction alone does not say which balances change, or by how much, for some operations.",
     "NC-DECODE": "The input could not be decoded.",
     "NC-EXECUTION-TIME": "Contract code or ledger state can change before execution.",
     "NC-NETWORK-COVERAGE": "SoroSentinel has no Intel coverage for this network.",

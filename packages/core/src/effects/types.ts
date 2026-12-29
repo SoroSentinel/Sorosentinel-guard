@@ -24,6 +24,8 @@ export type UncoveredReason =
   | "not_derived_yet"
   /** The operation carries values the network would reject (non-positive amount, malformed asset code). */
   | "invalid_operation"
+  /** The operation's effect is listed, but its asset or amount is only in a ledger entry the transaction names. */
+  | "ledger_data_needed"
   /** Simulation succeeded, but its events or state changes could not be read. */
   | "contract_events_malformed"
   /**
@@ -139,6 +141,10 @@ export interface EffectsResult {
   effects: BalanceEffect[];
   /** Non-balance changes, in operation order. */
   accountEffects: AccountEffect[];
-  /** Any entry here means the effects are incomplete: the analysis is at best `partial`. */
+  /**
+   * Any entry here means the effects are incomplete: the analysis is at best
+   * `partial`. An operation can be listed here and still have an account effect
+   * that says what is known about it.
+   */
   uncovered: UncoveredOperation[];
 }

@@ -13,6 +13,8 @@ const OTHER = key(2).publicKey();
 const ISSUER = key(3).publicKey();
 const FEE_PAYER = key(4).publicKey();
 const SNAPSHOT_KEY = key(7);
+const BALANCE_ID = `00000000${"22".repeat(32)}`;
+const POOL_ID = "33".repeat(32);
 
 const NETWORK = Networks.TESTNET;
 const START = 1_793_059_200;
@@ -50,6 +52,30 @@ function build(...operations: xdr.Operation[]): ReturnType<TransactionBuilder["b
 const run = (operation: xdr.Operation, flagged: [string, string][] = []): AnalysisResult => analyze(build(operation).toXDR(), verified(flagged));
 
 const COUNTERPARTIES = "NC-COUNTERPARTY-SIGNALS";
+const EFFECTS = "NC-OPERATION-EFFECTS";
+
+describe("amounts that are only on the ledger", () => {
+  const pool = { liquidityPoolId: POOL_ID };
+  it.each<[string, xdr.Operation]>([
+    ["accountMerge", Operation.accountMerge({ destination: OTHER })],
+    ["claimClaimableBalance", Operation.claimClaimableBalance({ balanceId: BALANCE_ID })],
+    ["clawbackClaimableBalance", Operation.clawbackClaimableBalance({ balanceId: BALANCE_ID })],
+    ["liquidityPoolDeposit", Operation.liquidityPoolDeposit({ ...pool, maxAmountA: "5", maxAmountB: "5", minPrice: "1", maxPrice: "2" })],
+    ["liquidityPoolWithdraw", Operation.liquidityPoolWithdraw({ ...pool, amount: "5", minAmountA: "1", minAmountB: "1" })],
+    ["revokeClaimableBalanceSponsorship", Operation.revokeClaimableBalanceSponsorship({ balanceId: BALANCE_ID })],
+  ])("%s keeps its effect and is partial", (_name, op) => {
+    const r = run(op);
+    expect(r.accountEffects).toHaveLength(1);
+    expect(r.notChecked).toContain(EFFECTS);
+    expect(r.status).toBe("partial");
+  });
+
+  it("an operation whose amounts are in the transaction is still complete", () => {
+    const r = run(Operation.changeTrust({ asset: new Asset("USDC", ISSUER) }));
+    expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
+    expect(r.status).toBe("no_issues_found");
+  });
+});
 
 describe("counterparties Intel has no data about", () => {
   const pay = Operation.payment({ destination: OTHER, asset: Asset.native(), amount: "10000" });

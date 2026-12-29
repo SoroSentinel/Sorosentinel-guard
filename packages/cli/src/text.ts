@@ -51,7 +51,7 @@ export const NOT_CHECKED_DESCRIPTION: Record<NotChecked, string> = {
   "NC-DECODE": "The input could not be decoded, so nothing else was checked.",
   "NC-EXECUTION-TIME": "Contract code or ledger state can change between this check and execution.",
   "NC-COUNTERPARTY-SIGNALS": "Some accounts, assets or contracts were not checked against Intel data.",
-  "NC-OPERATION-EFFECTS": "Some operations have no derived effects yet; their balance changes are not shown.",
+  "NC-OPERATION-EFFECTS": "The balance changes of some operations could not be worked out in full.",
   "NC-SIMULATION": "Soroban invocations were not simulated.",
   "NC-NETWORK-COVERAGE": "The network has no Intel coverage.",
   "NC-MEMO-REQUIRED": "Destinations were not checked for a SEP-29 memo requirement.",

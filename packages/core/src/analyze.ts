@@ -29,7 +29,7 @@ export type NotChecked =
   | "NC-EXECUTION-TIME"
   /** Counterparties were not looked up in the Intel snapshot. */
   | "NC-COUNTERPARTY-SIGNALS"
-  /** Some operations have no derived effects yet, or carry invalid values. */
+  /** Some operations have no derived effects yet, carry invalid values, or move an amount only the ledger knows. */
   | "NC-OPERATION-EFFECTS"
   /** Soroban invocations were not simulated. */
   | "NC-SIMULATION"
