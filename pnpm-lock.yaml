@@ -13,10 +13,10 @@ importers:
       '@sorosentinel/guard-core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@stellar/stellar-sdk':
         specifier: 17.5.0
         version: 17.5.0
+    devDependencies:
       typescript:
         specifier: 7.0.2
         version: 7.0.2

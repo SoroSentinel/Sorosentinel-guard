@@ -329,6 +329,7 @@ You don't have to build the display yourself. `renderFindings(result, { doc, sta
 | `fixtures/auth_entry/` | Generated benign and hostile authorization-entry fixtures |
 | `examples/analyze-transaction/` | Reference host for the four statuses ([README](examples/analyze-transaction/README.md)) |
 | `examples/wallet-adapter/` | Reference signing flow in front of a stub wallet ([README](examples/wallet-adapter/README.md)) |
+| `examples/signing-check/` | An app's own list of what it may sign, checked before a raw-hash signature ([README](examples/signing-check/README.md)) |
 | `docs/` | Generated copies of the canonical docs (edit them in Intel) |
 
 ## Contributing
