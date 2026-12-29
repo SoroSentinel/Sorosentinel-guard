@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { Keypair, Networks, StrKey, xdr } from "@stellar/stellar-sdk/base";
+import { Account, Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { analyze, analyzeAsync, snapshotPayload } from "../src/index.ts";
@@ -16,6 +16,7 @@ function fixture(name: string): { xdr: string; network_passphrase: string } {
 
 // Fixture accounts (scripts/gen-fixtures.ts).
 const key = (b: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(b)).publicKey();
+const SENDER = key(1);
 const OTHER = key(2);
 const CUSTODIAN = key(5);
 
@@ -262,18 +263,32 @@ describe("NC-MEMO-REQUIRED: the lookup fails loud", () => {
   });
 
   it("with counterparties checked, the memo lookup alone decides between clean and partial", async () => {
+    // A swap into the sender's own account names no other account, and Intel covers the asset.
+    const swap = new TransactionBuilder(new Account(SENDER, "1"), { fee: "100", networkPassphrase: Networks.PUBLIC })
+      .setTimebounds(MIN_TIME, MIN_TIME + 300)
+      .addOperation(
+        Operation.pathPaymentStrictSend({
+          sendAsset: Asset.native(),
+          sendAmount: "10",
+          destination: SENDER,
+          destAsset: new Asset("USDC", key(3)),
+          destMin: "1",
+        }),
+      )
+      .build()
+      .toXDR();
     const analyzed = async (handler: Handler) => {
       const { fetch: f } = fakeFetch(handler);
-      return analyzeAsync(single.xdr, { ...ctx(f, single.network_passphrase), ...emptySnapshot() });
+      return analyzeAsync(swap, { ...ctx(f, Networks.PUBLIC), ...emptySnapshot() });
     };
     const checked = await analyzed(ledger({}));
     expect(checked.snapshotStatus).toBe("verified");
     expect(checked.notChecked).toEqual(["NC-EXECUTION-TIME"]);
     expect(checked.status).toBe("no_issues_found");
 
-    const required = await analyzed(ledger({ [CUSTODIAN]: "1" }));
+    const required = await analyzed(ledger({ [SENDER]: "1" }));
     expect(required.status).toBe("findings_present");
-    expect(required.findings).toEqual([memoFinding(CUSTODIAN, 0)]);
+    expect(required.findings).toEqual([memoFinding(SENDER, 0)]);
 
     const failed = await analyzed(() => new Response("busy", { status: 503 }));
     expect(failed.notChecked).toEqual(["NC-EXECUTION-TIME", "NC-MEMO-REQUIRED"]);

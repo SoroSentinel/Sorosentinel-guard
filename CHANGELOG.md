@@ -4,6 +4,7 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Fixed: an account or contract that a verified snapshot (or Intel's API) does not name no longer counts as checked. Intel's detectors cover assets only so far, so a transaction that names another account or a contract carries `NC-COUNTERPARTY-SIGNALS` and is `partial`; before, a payment to an unknown account could read `no_issues_found`.
 - Fixed: `allowances` without an Intel index missed most approvals. It asked RPC only for three-topic `approve` events, but Stellar Asset Contracts emit four, and it stopped at the first short page although one `getEvents` call covers only about 10,000 ledgers. It now asks for both shapes and follows the cursor to the latest ledger; a scan cut short reports `NC-EVENT-CAP` and the ledger it reached. It also retries when the node drops its oldest ledger between two calls, instead of failing with `events_unreachable`.
 - Fixed: `watch` now stops at once on Ctrl-C or SIGTERM instead of waiting out the rest of `--every`.
 - Fixed: a `--scanner` or `--exec` program that exits without reading its input no longer crashes the CLI.

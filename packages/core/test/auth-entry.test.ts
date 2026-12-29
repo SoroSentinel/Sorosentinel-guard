@@ -245,7 +245,11 @@ describe("analyzeAuthEntry", () => {
   it("an entry is never a complete check, whatever the snapshot says", () => {
     const r = run("credential_address", verified([]));
     expect(r.status).toBe("partial");
-    expect(r.notChecked).toEqual(["NC-EXECUTION-TIME", "NC-OPERATION-EFFECTS", "NC-SIMULATION"]);
+    expect(r.notChecked).toEqual(["NC-COUNTERPARTY-SIGNALS", "NC-EXECUTION-TIME", "NC-OPERATION-EFFECTS", "NC-SIMULATION"]);
+    // A flagged contract is an answer; the rest can never be checked for an entry alone.
+    const flagged = run("credential_address", verified([["contract", CONTRACT]]));
+    expect(flagged.status).toBe("partial");
+    expect(flagged.notChecked).toEqual(["NC-EXECUTION-TIME", "NC-OPERATION-EFFECTS", "NC-SIMULATION"]);
   });
 
   it("without a snapshot the counterparties are unchecked", () => {

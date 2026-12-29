@@ -144,21 +144,23 @@ describe("the Intel fallback is opt-in", () => {
 });
 
 describe("the snapshot comes first", () => {
-  it("a verified snapshot settles counterparties, so Intel is not asked", async () => {
+  it("a verified snapshot is the local answer, so Intel is not asked about what it misses", async () => {
     const { config, calls } = intel({ [`account|${DESTINATION}`]: "high_caution" });
     const r = await analyzeAsync(PAYMENT.xdr, ctx({ intel: config, snapshot: { data: snapshot([`account|${SOURCE}`]), pinnedKeys: PINNED } }));
     expect(calls).toHaveLength(0);
     expect(r.snapshotStatus).toBe("verified");
     expect(flaggedDest(r)).toEqual([SOURCE]);
-    expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
-    expect(r.status).toBe("findings_present");
+    // The destination is an account Intel has no data about.
+    expect(r.notChecked).toEqual(["NC-COUNTERPARTY-SIGNALS", "NC-EXECUTION-TIME"]);
+    expect(r.status).toBe("partial");
   });
 
   it("an empty verified snapshot is still an answer: nothing is asked", async () => {
     const { config, calls } = intel({});
     const r = await analyzeAsync(PAYMENT.xdr, ctx({ intel: config, snapshot: { data: snapshot(), pinnedKeys: PINNED } }));
     expect(calls).toHaveLength(0);
-    expect(r.status).toBe("no_issues_found");
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.status).toBe("partial");
   });
 
   it("a snapshot that settles nothing leaves Intel to answer", async () => {

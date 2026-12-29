@@ -141,7 +141,8 @@ describe("contract effects from simulation", () => {
       invoke.xdr,
       ctx(
         { events: [sacTransfer(S, OTHER, 100n)], stateChanges: [trustlineChange(S, 500n, 400n), trustlineChange(OTHER, null, 100n)] },
-        withSnapshot([]),
+        // Both counterparties are known to Intel, so only the effects decide whether the check is complete.
+        withSnapshot([["contract", INVOKED], ["account", OTHER]]),
       ),
     );
     expect(contractEffects(r)).toEqual([
@@ -149,7 +150,7 @@ describe("contract effects from simulation", () => {
       { account: OTHER, asset: USDC_KEY, deltaMin: 100n, deltaMax: 100n, assurance: "ledger" },
     ]);
     expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
-    expect(r.status).toBe("no_issues_found");
+    expect(r.status).toBe("findings_present");
   });
 
   it("reads the CAP-67 map form of transfer data", async () => {

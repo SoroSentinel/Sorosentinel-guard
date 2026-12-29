@@ -64,7 +64,8 @@ export const P = {
   },
   /** Replaces the extension's hints, which point at its Settings tab. Keyed by not-checked code. */
   notCheckedHints: {
-    "NC-COUNTERPARTY-SIGNALS": "From a terminal: sorosentinel check --snapshot <file> --pin <id>=<key>",
+    "NC-COUNTERPARTY-SIGNALS":
+      "To check assets, from a terminal: sorosentinel check --snapshot <file> --pin <id>=<key>. Intel has no data about accounts or contracts yet.",
     "NC-SIMULATION": "This page makes no RPC call, so invocations are never simulated. The CLI simulates with --rpc <https url>.",
     "NC-MEMO-REQUIRED": "This page makes no RPC call, so the destinations' data entries were not read. The CLI reads them with --rpc <https url>.",
   },

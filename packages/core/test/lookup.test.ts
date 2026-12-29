@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { Account, Address, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk/base";
+import { Account, Address, Keypair, Networks, Operation, StrKey, TransactionBuilder } from "@stellar/stellar-sdk/base";
 import { describe, expect, it, vi } from "vitest";
 
 import { analyze, analyzeAsync, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
@@ -14,6 +14,7 @@ const S = key(1).publicKey();
 const OTHER = key(2).publicKey();
 const ISSUER = key(3).publicKey();
 const USDC = `USDC:${ISSUER}`;
+const INVOKED = StrKey.encodeContract(new Uint8Array(32).fill(7)); // benign/invoke_contract.json
 const SNAPSHOT_KEY = key(7);
 const PINNED = { "test-key-1": SNAPSHOT_KEY.rawPublicKey() };
 
@@ -87,9 +88,9 @@ const staleSnapshot = (network: "public" | "testnet"): Snapshot =>
   snapshot(network, [], { generated_at: new Date(GENERATED.getTime() - 3 * 3600_000).toISOString().replace(".000Z", "Z") });
 
 describe("counterparty lookup", () => {
-  // A payment with a memo needs no SEP-29 lookup, so `analyze` can check it completely.
+  // An offer names no other account and Intel covers assets, so `analyze` can check it completely.
   it("a verified snapshot with no hits gives the first clean result", () => {
-    const r = run("benign/memo_id.json", withSnapshot(snapshot("public", [])));
+    const r = run("benign/decode_only_manage_sell_offer.json", withSnapshot(snapshot("public", [])));
     expect(r.snapshotStatus).toBe("verified");
     expect(r.snapshotVersion).toBe(1);
     expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
@@ -141,11 +142,17 @@ describe("counterparty lookup", () => {
   });
 
   it("an invoked contract is looked up; the call stays partial without simulated effects", () => {
-    const r = run("benign/invoke_contract.json", withSnapshot(snapshot("testnet", [])));
+    const r = run("benign/invoke_contract.json", withSnapshot(snapshot("testnet", [["contract", INVOKED]])));
     expect(r.snapshotStatus).toBe("verified");
     expect(r.status).toBe("partial");
-    expect(r.notChecked).not.toContain("NC-COUNTERPARTY-SIGNALS");
+    expect(r.findings.map((f) => f.code)).toEqual(["G-CONTRACT-FLAGGED"]);
     expect(r.notChecked).toEqual(["NC-EXECUTION-TIME", "NC-OPERATION-EFFECTS", "NC-SIMULATION"]);
+  });
+
+  it("an invoked contract Intel has no data about is not checked", () => {
+    const r = run("benign/invoke_contract.json", withSnapshot(snapshot("testnet", [])));
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.notChecked).toContain("NC-COUNTERPARTY-SIGNALS");
   });
 });
 
@@ -217,9 +224,10 @@ describe("snapshot-first privacy (#181)", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
     expect(r.snapshotStatus).toBe("verified");
-    expect(r.status).toBe("no_issues_found");
+    // Intel has no data about accounts, and asking would not change that.
+    expect(r.status).toBe("partial");
     expect(r.findings).toEqual([]);
-    expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
+    expect(r.notChecked).toEqual(["NC-COUNTERPARTY-SIGNALS", "NC-EXECUTION-TIME"]);
   });
 
   it("a verified snapshot hit is answered locally, with zero Intel API calls", async () => {
@@ -241,12 +249,13 @@ describe("snapshot-first privacy (#181)", () => {
   });
 
   it("without a configured fallback a snapshot miss stays local and clean", async () => {
-    const miss = await runAsync("benign/memo_id.json", withSnapshot(snapshot("public", [])));
+    const offer = "benign/decode_only_manage_sell_offer.json";
+    const miss = await runAsync(offer, withSnapshot(snapshot("public", [])));
     expect(miss.snapshotStatus).toBe("verified");
     expect(miss.status).toBe("no_issues_found");
     expect(miss.findings).toEqual([]);
 
-    const stale = await runAsync("benign/memo_id.json", withSnapshot(staleSnapshot("public")));
+    const stale = await runAsync(offer, withSnapshot(staleSnapshot("public")));
     expect(stale.snapshotStatus).toBe("stale");
     expect(stale.status).toBe("partial");
     expect(stale.notChecked).toContain("NC-COUNTERPARTY-SIGNALS");
@@ -280,7 +289,7 @@ describe("snapshot-first privacy (#181)", () => {
     expect(sent).not.toContain(S);
     expect(sent).not.toContain(OTHER);
     expect(r.snapshotStatus).toBe("verified");
-    expect(r.status).toBe("no_issues_found");
+    expect(r.status).toBe("partial");
     expect(r.findings).toEqual([]);
   });
 

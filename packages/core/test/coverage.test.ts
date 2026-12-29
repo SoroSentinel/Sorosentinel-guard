@@ -1,0 +1,109 @@
+// What a status claims was checked. `no_issues_found` and `findings_present`
+// say every check ran, so anything Guard could not look at must stop them.
+import { Account, Asset, Keypair, Memo, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
+import { describe, expect, it } from "vitest";
+
+import { analyze, analyzeAsync, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
+import type { AnalysisResult, AnalyzeContext, Snapshot } from "../src/index.ts";
+
+// Same fixed test-only keys as scripts/gen-fixtures.ts.
+const key = (b: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(b));
+const S = key(1).publicKey();
+const OTHER = key(2).publicKey();
+const ISSUER = key(3).publicKey();
+const FEE_PAYER = key(4).publicKey();
+const SNAPSHOT_KEY = key(7);
+
+const NETWORK = Networks.TESTNET;
+const START = 1_793_059_200;
+const AS_OF = new Date(START * 1000 + 60_000);
+
+function snapshot(flagged: [string, string][]): Snapshot {
+  const s: Snapshot = {
+    format_version: 1,
+    network: "testnet",
+    version: 1,
+    generated_at: new Date(START * 1000).toISOString().replace(".000Z", "Z"),
+    ruleset_version: "2026.10.1",
+    key_id: "test-key-1",
+    entries: [...new Set(flagged.map(([t, k]) => snapshotHash(canonicalKey("testnet", t, k))))].sort(),
+    signature: "",
+  };
+  s.signature = btoa(String.fromCharCode(...SNAPSHOT_KEY.sign(snapshotPayload(s))));
+  return s;
+}
+
+const verified = (flagged: [string, string][] = []): AnalyzeContext => ({
+  networkPassphrase: NETWORK,
+  asOf: AS_OF,
+  snapshot: { data: snapshot(flagged), pinnedKeys: { "test-key-1": SNAPSHOT_KEY.rawPublicKey() } },
+});
+
+/** With an upper time bound and, where one is allowed, a memo, so neither G-NO-EXPIRY nor SEP-29 decides the result. */
+function build(...operations: xdr.Operation[]): ReturnType<TransactionBuilder["build"]> {
+  const b = new TransactionBuilder(new Account(S, "1"), { fee: "100", networkPassphrase: NETWORK }).setTimebounds(START, START + 300);
+  if (operations.every((op) => op.body.type !== "invokeHostFunction")) b.addMemo(Memo.text("invoice 7"));
+  for (const op of operations) b.addOperation(op);
+  return b.build();
+}
+
+const run = (operation: xdr.Operation, flagged: [string, string][] = []): AnalysisResult => analyze(build(operation).toXDR(), verified(flagged));
+
+const COUNTERPARTIES = "NC-COUNTERPARTY-SIGNALS";
+
+describe("counterparties Intel has no data about", () => {
+  const pay = Operation.payment({ destination: OTHER, asset: Asset.native(), amount: "10000" });
+
+  it("a verified snapshot that does not name the recipient is not a check of the recipient", () => {
+    const r = run(pay);
+    expect(r.snapshotStatus).toBe("verified");
+    expect(r.notChecked).toEqual([COUNTERPARTIES, "NC-EXECUTION-TIME"]);
+    expect(r.status).toBe("partial");
+  });
+
+  it("a flagged recipient is an answer, so the check is complete", () => {
+    const r = run(pay, [["account", OTHER]]);
+    expect(r.findings.map((f) => f.code)).toEqual(["G-DEST-FLAGGED"]);
+    expect(r.status).toBe("findings_present");
+  });
+
+  it("one answer does not cover the other recipients", () => {
+    const second = Operation.payment({ destination: FEE_PAYER, asset: Asset.native(), amount: "1" });
+    const r = analyze(build(pay, second).toXDR(), verified([["account", OTHER]]));
+    expect(r.findings.map((f) => f.code)).toEqual(["G-DEST-FLAGGED"]);
+    expect(r.notChecked).toContain(COUNTERPARTIES);
+    expect(r.status).toBe("partial");
+  });
+
+  it("assets are covered: an unflagged asset is checked", () => {
+    expect(run(Operation.changeTrust({ asset: new Asset("USDC", ISSUER) })).status).toBe("no_issues_found");
+  });
+
+  it("only the transaction's own source is not a counterparty", () => {
+    const bump = { bumpTo: "5" };
+    expect(run(Operation.bumpSequence(bump)).status).toBe("no_issues_found");
+    const elsewhere = run(Operation.bumpSequence({ ...bump, source: OTHER }));
+    expect(elsewhere.notChecked).toContain(COUNTERPARTIES);
+  });
+
+  it("a fee paid by another account names a counterparty", () => {
+    const inner = build(Operation.bumpSequence({ bumpTo: "5" }));
+    const bumped = TransactionBuilder.buildFeeBumpTransaction(FEE_PAYER, "200", inner, NETWORK);
+    expect(analyze(bumped.toXDR(), verified()).notChecked).toContain(COUNTERPARTIES);
+  });
+
+  it("`no_signals` from Intel's API is not a check of an account either", async () => {
+    const answer = (async (_url: unknown, init?: RequestInit) => {
+      const asked = JSON.parse(String(init?.body)) as { entities: unknown[] };
+      const as_of = AS_OF.toISOString().replace(".000Z", "Z");
+      const results = asked.entities.map((entity) => ({ entity, signal_level: "no_signals", as_of, facts: {}, statements: [] }));
+      return new Response(JSON.stringify({ results }), { status: 200 });
+    }) as typeof fetch;
+    const ctx: AnalyzeContext = { networkPassphrase: NETWORK, asOf: AS_OF, intel: { url: "https://intel.example.test", fetch: answer } };
+    const paid = await analyzeAsync(build(pay).toXDR(), ctx);
+    expect(paid.notChecked).toContain(COUNTERPARTIES);
+    expect(paid.status).toBe("partial");
+    const trusted = await analyzeAsync(build(Operation.changeTrust({ asset: new Asset("USDC", ISSUER) })).toXDR(), ctx);
+    expect(trusted.status).toBe("no_issues_found");
+  });
+});

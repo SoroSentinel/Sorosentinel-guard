@@ -262,7 +262,7 @@ Integrators most often get two things wrong:
 The `notChecked` codes you'll see:
 - `NC-DECODE`
 - `NC-EXECUTION-TIME`, always present, because behaviour when the transaction lands can differ from what was simulated
-- `NC-COUNTERPARTY-SIGNALS`
+- `NC-COUNTERPARTY-SIGNALS`, unless Intel has an answer for every asset, account and contract. Its detectors cover assets only so far, so a transaction that names another account or a contract is `partial` at best, even with a verified snapshot
 - `NC-OPERATION-EFFECTS`
 - `NC-SIMULATION`
 - `NC-NETWORK-COVERAGE`

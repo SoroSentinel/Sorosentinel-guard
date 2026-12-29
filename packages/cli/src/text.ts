@@ -50,7 +50,7 @@ export const FINDING_DESCRIPTION: Record<FindingCode, string> = {
 export const NOT_CHECKED_DESCRIPTION: Record<NotChecked, string> = {
   "NC-DECODE": "The input could not be decoded, so nothing else was checked.",
   "NC-EXECUTION-TIME": "Contract code or ledger state can change between this check and execution.",
-  "NC-COUNTERPARTY-SIGNALS": "Accounts, assets and contracts were not looked up in Intel data.",
+  "NC-COUNTERPARTY-SIGNALS": "Some accounts, assets or contracts were not checked against Intel data.",
   "NC-OPERATION-EFFECTS": "Some operations have no derived effects yet; their balance changes are not shown.",
   "NC-SIMULATION": "Soroban invocations were not simulated.",
   "NC-NETWORK-COVERAGE": "The network has no Intel coverage.",
@@ -59,7 +59,8 @@ export const NOT_CHECKED_DESCRIPTION: Record<NotChecked, string> = {
 
 /** How to clear a not-checked code, when a flag can. */
 export const NOT_CHECKED_HINT: Partial<Record<NotChecked, string>> = {
-  "NC-COUNTERPARTY-SIGNALS": "pass --snapshot <file> --pin <id>=<key>, or --intel <https url>",
+  "NC-COUNTERPARTY-SIGNALS":
+    "to check assets, pass --snapshot <file> --pin <id>=<key>, or --intel <https url>; Intel has no data about accounts or contracts yet",
   "NC-SIMULATION": "pass --rpc <https url> to simulate",
   "NC-MEMO-REQUIRED": "pass --rpc <https url> to read the destinations' data entries",
 };

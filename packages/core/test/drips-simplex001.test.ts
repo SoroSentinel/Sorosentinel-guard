@@ -62,12 +62,14 @@ describe("drips: simplex001", () => {
     const required = schema.required ?? [];
     const statuses = schema.properties?.status?.enum ?? [];
     const memo = load("benign/memo_id.json");
-    const setOpt = load("benign/set_options_add_signer.json");
+    // One account and no other counterparty, so both can be checked completely.
+    const setOpt = load("hostile/hashx_signer.json");
+    const offer = load("benign/decode_only_manage_sell_offer.json");
     const results: AnalysisResult[] = [
       analyze("AAAA", { networkPassphrase: PUBLIC }),
       analyze(memo.xdr, { networkPassphrase: memo.network_passphrase }),
       analyze(setOpt.xdr, { networkPassphrase: setOpt.network_passphrase, asOf: new Date(MIN_TIME * 1000 + 60_000), snapshot: { data: snapshot(setOpt.network_passphrase.includes("Test") ? "testnet" : "public"), pinnedKeys: { "test-key-1": SNAPSHOT_KEY.rawPublicKey() } } }),
-      analyze(memo.xdr, { networkPassphrase: memo.network_passphrase, asOf: new Date(MIN_TIME * 1000 + 60_000), snapshot: { data: snapshot(), pinnedKeys: { "test-key-1": SNAPSHOT_KEY.rawPublicKey() } } }),
+      analyze(offer.xdr, { networkPassphrase: offer.network_passphrase, asOf: new Date(MIN_TIME * 1000 + 60_000), snapshot: { data: snapshot(), pinnedKeys: { "test-key-1": SNAPSHOT_KEY.rawPublicKey() } } }),
     ];
     expect(new Set(results.map((r) => r.status))).toEqual(new Set(["unanalyzable", "partial", "findings_present", "no_issues_found"]));
     for (const r of results) {

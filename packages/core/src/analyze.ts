@@ -7,7 +7,7 @@ import { contractEffects, type ContractEffects } from "./effects/contract.ts";
 import { deriveEffects } from "./effects/derive.ts";
 import type { AccountEffect, BalanceEffect, EffectsResult } from "./effects/types.ts";
 import { lookupEntitySignals, type IntelApiConfig } from "./intel/api.ts";
-import { collectEntities, lookup, type ContractRole, type CounterpartyHit, type Entities } from "./intel/lookup.ts";
+import { collectEntities, everyCounterpartyAnswered, lookup, type ContractRole, type CounterpartyHit, type Entities } from "./intel/lookup.ts";
 import { checkSnapshot, type SnapshotRejection } from "./intel/snapshot.ts";
 import { lookupMemoRequired, memoDestinations, type MemoLookup } from "./memo/memo-required.ts";
 import { accountControl } from "./rules/account-control.ts";
@@ -362,21 +362,21 @@ function snapshotCounterparties(entities: Entities, ctx: AnalyzeContext, network
   });
   if (!check.ok) return { status: check.reason, hits: [], checked: false };
   const { hits, unresolved } = lookup(entities, network, check.entries);
-  return { status: "verified", version: check.snapshot.version, hits, checked: !entities.contractsUnchecked && unresolved === 0 };
+  return { status: "verified", version: check.snapshot.version, hits, checked: everyCounterpartyAnswered(entities, hits, unresolved) };
 }
 
 /**
  * The snapshot first, and Intel's API only when the snapshot could not settle
- * the counterparties and the integrator configured an endpoint. A verified
- * snapshot that could not name every entity (contract creation, an
- * uncanonicalizable key) is a structural gap the API cannot fill either, so it
- * is not asked. Any API failure leaves the snapshot's own answer: unchecked.
+ * the counterparties and the integrator configured an endpoint. A gap in a
+ * verified snapshot (contract creation, an uncanonicalizable key, an entity type
+ * Intel does not cover) is one the API cannot fill either, so it is not asked.
+ * Any API failure leaves the snapshot's own answer: unchecked.
  */
 async function counterpartiesOf(entities: Entities, ctx: AnalyzeContext, network: Network): Promise<Counterparties> {
   const fromSnapshot = snapshotCounterparties(entities, ctx, network);
-  // A verified snapshot is the local answer even when a structural gap (an unnamed
-  // contract, an uncanonicalizable key) leaves counterparties unchecked. The API
-  // cannot fill that gap, and a verified snapshot never sends user data anywhere.
+  // A verified snapshot is the local answer even when a gap (an unnamed contract,
+  // an uncanonicalizable key, an uncovered type) leaves counterparties unchecked.
+  // The API cannot fill that gap, and a verified snapshot never sends user data anywhere.
   if (fromSnapshot.checked || fromSnapshot.status === "verified" || ctx.intel === undefined) return fromSnapshot;
   if (network === "unknown" || ctx.asOf === undefined || !Number.isFinite(ctx.asOf.getTime())) return fromSnapshot;
   const reply = await lookupEntitySignals(entities, network, ctx.intel, ctx.asOf);

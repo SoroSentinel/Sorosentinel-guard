@@ -160,14 +160,23 @@ describe("what Guard acts on", () => {
   it("caution and high_caution are hits, with the roles from the transaction", async () => {
     for (const level of ["caution", "high_caution"]) {
       const r = await ask(reply((q) => ({ results: q.map((e) => signal(e, e.type === "account" && e.key === DESTINATION ? level : "no_signals")) })));
-      expect(r).toEqual({ ok: true, checked: true, hits: [{ type: "account", key: DESTINATION, roles: ["balance", "source"] }] });
+      expect(r).toEqual({ ok: true, checked: false, hits: [{ type: "account", key: DESTINATION, roles: ["balance", "source"] }] });
     }
   });
 
   it("consistent and no_signals are not hits, and never reassurance", async () => {
     for (const level of ["consistent", "no_signals"]) {
-      expect(await ask(reply((q) => ({ results: q.map((e) => signal(e, level)) })))).toEqual({ ok: true, checked: true, hits: [] });
+      expect(await ask(reply((q) => ({ results: q.map((e) => signal(e, level)) })))).toEqual({ ok: true, checked: false, hits: [] });
     }
+  });
+
+  it("checked means every counterparty has an answer: a hit, or an asset", async () => {
+    const quiet = reply((q) => ({ results: q.map((e) => signal(e)) }));
+    const own = { accounts: new Map([[SOURCE, new Set<AccountRole>(["source"])]]), contracts: new Map(), ownAccount: SOURCE };
+    expect(await ask(quiet, entities(own))).toEqual({ ok: true, checked: true, hits: [] });
+    expect(await ask(quiet, entities({ ...own, ownAccount: DESTINATION }))).toMatchObject({ checked: false });
+    const all = await ask(reply((q) => ({ results: q.map((e) => signal(e, "caution")) })));
+    expect(all).toMatchObject({ ok: true, checked: true });
   });
 
   it("hits are reported accounts, then assets, then contracts, each sorted by key", async () => {
@@ -194,9 +203,9 @@ describe("what Guard acts on", () => {
       ],
     };
     const r = await ask(reply((q) => ({ results: q.map((e) => ({ ...signal(e, "no_signals"), ...hostile })) })));
-    expect(r).toEqual({ ok: true, checked: true, hits: [] });
+    expect(r).toEqual({ ok: true, checked: false, hits: [] });
     const flagged = await ask(reply((q) => ({ results: q.map((e) => ({ ...signal(e, e.key === DESTINATION ? "caution" : "no_signals"), ...hostile })) })));
-    expect(flagged).toEqual({ ok: true, checked: true, hits: [{ type: "account", key: DESTINATION, roles: ["balance", "source"] }] });
+    expect(flagged).toEqual({ ok: true, checked: false, hits: [{ type: "account", key: DESTINATION, roles: ["balance", "source"] }] });
   });
 
   it("an entity Intel cannot be asked about is a gap, not a hit", async () => {
@@ -258,7 +267,7 @@ describe("hostile and failing replies", () => {
 
   it("an old as_of is still a hit: a verdict is dated when it was decided", async () => {
     const r = await ask(reply((q) => ({ results: q.map((e) => signal(e, e.key === DESTINATION ? "caution" : "no_signals", "2026-01-01T00:00:00Z")) })));
-    expect(r).toEqual({ ok: true, checked: true, hits: [{ type: "account", key: DESTINATION, roles: ["balance", "source"] }] });
+    expect(r).toEqual({ ok: true, checked: false, hits: [{ type: "account", key: DESTINATION, roles: ["balance", "source"] }] });
   });
 
   it("malformed bodies are reported as malformed", async () => {
