@@ -92,6 +92,9 @@ export function addressesOf(result: AnalysisResult | AuthEntryAnalysisResult): s
       add(e.account);
       if (e.kind === "signer") add(e.signer);
       if (e.kind === "merge" || e.kind === "inflation_destination") add(e.destination);
+      if (e.kind === "create_claimable_balance") for (const c of e.claimants) add(c.account);
+      if (e.kind === "sponsorship") add(e.sponsored);
+      if (e.kind === "trustline_flags") add(e.trustor);
       if (e.kind === "revoke_sponsorship") {
         switch (e.target.type) {
           case "account":

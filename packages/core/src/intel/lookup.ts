@@ -5,7 +5,15 @@ import { canonicalKey, snapshotHash } from "../canonical/key.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import type { EffectsResult } from "../effects/types.ts";
 
-export type AccountRole = "source" | "fee_source" | "balance" | "signer" | "merge_destination" | "inflation_destination" | "sponsored";
+export type AccountRole =
+  | "source"
+  | "fee_source"
+  | "balance"
+  | "signer"
+  | "merge_destination"
+  | "inflation_destination"
+  | "sponsored"
+  | "claimant";
 export type AssetRole = "balance" | "trustline";
 /** `invoked`: called by the transaction. `balance`: holds a balance that changes. `token`: a non-SAC token whose balances change. */
 export type ContractRole = "invoked" | "balance" | "token";
@@ -83,6 +91,9 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
         break;
       case "inflation_destination":
         addAccount(e.destination, "inflation_destination");
+        break;
+      case "create_claimable_balance":
+        for (const c of e.claimants) addAccount(c.account, "claimant");
         break;
       case "thresholds":
       case "flags":

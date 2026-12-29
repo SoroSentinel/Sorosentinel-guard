@@ -74,6 +74,19 @@ export type AccountEffect =
   | { kind: "inflation_destination"; operationIndex: number; account: string; destination: string }
   /** The account is removed and its entire native balance moves to `destination` (amount unknown without ledger data). */
   | { kind: "merge"; operationIndex: number; account: string; destination: string }
+  /**
+   * Claimable balance created by `account`: `amount` of `asset` leaves it (also a
+   * balance effect), and any of `claimants` can take all of it later. Order as in
+   * the operation.
+   */
+  | {
+      kind: "create_claimable_balance";
+      operationIndex: number;
+      account: string;
+      asset: string;
+      amount: bigint;
+      claimants: ClaimantRef[];
+    }
   /** Claimable balance clawed back by `account` (asset and amount are on-chain only, unknown without RPC lookup). */
   | { kind: "clawback_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" }
   /** Claimable balance claimed by `account` (asset and amount are on-chain only, unknown without RPC lookup; never misstated as 0). */
@@ -129,6 +142,13 @@ export type AccountEffect =
   | { kind: "extend_footprint_ttl"; operationIndex: number; account: string; extendTo: number; footprintKeyCount: number }
   /** Soroban state restoration: `footprintKeyCount` archived keys in the transaction footprint are restored. */
   | { kind: "restore_footprint"; operationIndex: number; account: string; footprintKeyCount: number };
+
+/** An account that can take a claimable balance. */
+export interface ClaimantRef {
+  account: string;
+  /** The claim depends on a predicate (time limits, or never); false when the claimant can always claim. */
+  conditional: boolean;
+}
 
 /** A price as the exact fraction the operation carries (both positive). */
 export interface PoolPrice {

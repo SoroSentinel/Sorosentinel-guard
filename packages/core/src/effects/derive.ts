@@ -5,7 +5,7 @@ import { accountRef } from "../decode/account.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import { InvalidOperation, accountId, assetKey, creditKey } from "./asset.ts";
 import type { ContractEffects, Delta } from "./contract.ts";
-import type { AccountEffect, BalanceEffect, EffectsResult, PoolPrice, SignerType, UncoveredOperation, UncoveredReason } from "./types.ts";
+import type { AccountEffect, BalanceEffect, ClaimantRef, EffectsResult, PoolPrice, SignerType, UncoveredOperation, UncoveredReason } from "./types.ts";
 
 type LedgerDelta = Omit<Delta, "assurance">;
 
@@ -169,12 +169,17 @@ function operationEffects(body: xdr.OperationBody, source: string, index: number
       return buyOffer(body.manageBuyOfferOp, source);
     case "createClaimableBalance": {
       // The amount leaves the source now and sits in a claimable balance; no
-      // claimant's balance changes until a later claim. The reserve per
-      // claimant is locked, not spent, so it is not a balance change.
+      // claimant's balance changes until a later claim, so who can take it is an
+      // account effect. The reserve per claimant is locked, not spent, so it is
+      // not a balance change.
       const op = body.createClaimableBalanceOp;
       if (op.claimants.length === 0) throw new InvalidOperation("claimable balance without claimants");
       const amount = positive(op.amount);
-      return balances([{ account: source, asset: assetKey(op.asset), min: -amount, max: -amount }]);
+      const asset = assetKey(op.asset);
+      return {
+        deltas: [{ account: source, asset, min: -amount, max: -amount }],
+        account: [{ kind: "create_claimable_balance", operationIndex: index, account: source, asset, amount, claimants: op.claimants.map(claimant) }],
+      };
     }
     case "clawback":
       return clawback(body.clawbackOp);
@@ -380,6 +385,15 @@ function creditAsset(asset: xdr.Asset): { asset: string; issuer: string } {
       };
     default:
       return assertNever(asset);
+  }
+}
+
+function claimant(c: xdr.Claimant): ClaimantRef {
+  switch (c.type) {
+    case "claimantTypeV0":
+      return { account: accountId(c.v0.destination), conditional: c.v0.predicate.type !== "claimPredicateUnconditional" };
+    default:
+      return assertNever(c.type);
   }
 }
 

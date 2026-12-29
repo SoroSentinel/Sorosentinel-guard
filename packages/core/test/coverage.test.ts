@@ -1,6 +1,6 @@
 // What a status claims was checked. `no_issues_found` and `findings_present`
 // say every check ran, so anything Guard could not look at must stop them.
-import { Account, Asset, Keypair, Memo, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
+import { Account, Asset, Claimant, Keypair, Memo, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { analyze, analyzeAsync, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
@@ -53,6 +53,51 @@ const run = (operation: xdr.Operation, flagged: [string, string][] = []): Analys
 
 const COUNTERPARTIES = "NC-COUNTERPARTY-SIGNALS";
 const EFFECTS = "NC-OPERATION-EFFECTS";
+
+describe("claimable balance recipients", () => {
+  const create = (...claimants: Claimant[]) => Operation.createClaimableBalance({ asset: Asset.native(), amount: "10000", claimants });
+
+  it("names every recipient, the asset and the amount", () => {
+    const r = run(create(new Claimant(OTHER), new Claimant(S, Claimant.predicateNot(Claimant.predicateBeforeRelativeTime("3600")))));
+    expect(r.accountEffects).toEqual([
+      {
+        kind: "create_claimable_balance",
+        operationIndex: 0,
+        account: S,
+        asset: "native",
+        amount: 100_000_000_000n,
+        claimants: [
+          { account: OTHER, conditional: false },
+          { account: S, conditional: true },
+        ],
+      },
+    ]);
+  });
+
+  it("looks every recipient up", () => {
+    const r = run(create(new Claimant(FEE_PAYER), new Claimant(OTHER)), [["account", OTHER]]);
+    expect(r.findings).toEqual([
+      {
+        code: "G-DEST-FLAGGED",
+        severity: "high",
+        operationIndex: null,
+        facts: { entity_type: "account", key: OTHER, roles: "claimant" },
+        statement: null,
+      },
+    ]);
+    expect(r.status).toBe("partial"); // The other recipient is still unknown.
+  });
+
+  it("is never clean when a recipient is unknown to Intel", () => {
+    const r = run(create(new Claimant(OTHER)));
+    expect(r.status).toBe("partial");
+    expect(r.notChecked).toContain(COUNTERPARTIES);
+  });
+
+  it("a claimable balance only the sender can claim has no counterparty", () => {
+    expect(run(create(new Claimant(S))).status).toBe("no_issues_found");
+  });
+});
 
 describe("amounts that are only on the ledger", () => {
   const pool = { liquidityPoolId: POOL_ID };

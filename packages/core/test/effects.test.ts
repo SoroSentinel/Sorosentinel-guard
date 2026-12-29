@@ -156,7 +156,16 @@ describe("balance effects", () => {
   it("create claimable balance: the amount leaves the source, no claimant gains yet", () => {
     expect(effectsOf("benign/decode_only_create_claimable_balance.json")).toEqual({
       effects: [eff(S, "native", -30_000_100n, -30_000_000n)],
-      accountEffects: [],
+      accountEffects: [
+        {
+          kind: "create_claimable_balance",
+          operationIndex: 0,
+          account: S,
+          asset: "native",
+          amount: 30_000_000n,
+          claimants: [{ account: OTHER, conditional: false }],
+        },
+      ],
       uncovered: [],
     });
   });
