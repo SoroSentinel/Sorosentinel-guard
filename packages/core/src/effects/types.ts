@@ -118,7 +118,15 @@ export type AccountEffect =
   /** Reserve sponsorship. `change` is `begin` (source sponsors `sponsored`), `end` (source leaves the block), or `unclosed` (a `begin` with no matching `end` in the transaction). */
   | { kind: "sponsorship"; operationIndex: number; account: string; change: "begin" | "end" | "unclosed"; sponsored: string | null }
   /** Issuer (`account`) sets or clears authorization/clawback flags on `trustor`'s trustline for `asset`. */
-  | { kind: "trustline_flags"; operationIndex: number; account: string; trustor: string; asset: string; set: number; clear: number };
+  | { kind: "trustline_flags"; operationIndex: number; account: string; trustor: string; asset: string; set: number; clear: number }
+  /** Account data entry set (`change` = "set") or removed (`change` = "delete"). `dataNameHex` is raw bytes, sanitized at display time. */
+  | { kind: "manage_data"; operationIndex: number; account: string; dataNameHex: string; change: "set" | "delete" }
+  /** Sequence number raised to `bumpTo` (exact integer, no precision loss). */
+  | { kind: "bump_sequence"; operationIndex: number; account: string; bumpTo: bigint }
+  /** Soroban state TTL extension: every key in the transaction footprint gets `extendTo` more ledgers. */
+  | { kind: "extend_footprint_ttl"; operationIndex: number; account: string; extendTo: number; footprintKeyCount: number }
+  /** Soroban state restoration: `footprintKeyCount` archived keys in the transaction footprint are restored. */
+  | { kind: "restore_footprint"; operationIndex: number; account: string; footprintKeyCount: number };
 
 /** A price as the exact fraction the operation carries (both positive). */
 export interface PoolPrice {

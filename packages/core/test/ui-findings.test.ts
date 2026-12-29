@@ -565,6 +565,10 @@ describe("every result variant renders", () => {
       minPrice: { n: 9, d: 10 },
       maxPrice: { n: 11, d: 10 },
     },
+    { kind: "manage_data", operationIndex: 12, account: ACCOUNT, dataNameHex: hex(`cfg\u202ememo`), change: "set" },
+    { kind: "bump_sequence", operationIndex: 13, account: ACCOUNT, bumpTo: 123_456_800n },
+    { kind: "extend_footprint_ttl", operationIndex: 14, account: ACCOUNT, extendTo: 100_000, footprintKeyCount: 3 },
+    { kind: "restore_footprint", operationIndex: 15, account: ACCOUNT, footprintKeyCount: 2 },
   ];
 
   it("handles all account effect kinds", () => {
@@ -586,6 +590,13 @@ describe("every result variant renders", () => {
       `00000000${"33".repeat(32)}`,
       "not_checked",
       "max_amount_b_stroops",
+      "cfgmemo",
+      "bump_sequence",
+      "123456800",
+      "extend_footprint_ttl",
+      "extend_to_ledgers",
+      "footprint_key_count",
+      "restore_footprint",
     ]) {
       expect(text, expected).toContain(expected);
     }
