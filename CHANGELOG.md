@@ -4,6 +4,12 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+First version with signed build provenance. A transaction that names another
+account or a contract is now `partial`, even with a verified snapshot, because
+Intel covers assets only so far.
+
 - Fixed: when a webhook delivery fails, `watch` prints the webhook's host instead of its full URL, whose path or query is often the secret.
 - Changed: `contract --scanner docker:<image>` runs with `--pull never`, so Docker no longer downloads a missing image. The README named an image SoroSentinel does not publish; build one with `make sandbox` in Sorosentinel-scan and pass `docker:sorosentinel-scan`.
 - CLI releases: `cli-release` only builds a tag whose commit is on `main`, builds in a job that can only read, and signs build provenance in a separate job that runs no dependency code. Check a download with `gh attestation verify sorosentinel.tgz --repo SoroSentinel/Sorosentinel-guard`.

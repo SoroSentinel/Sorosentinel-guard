@@ -26,7 +26,7 @@ import { FINDING_DESCRIPTION, NOT_CHECKED_DESCRIPTION, SNAPSHOT_HINT, SNAPSHOT_L
  * the same rules in the same order; only the rendering differs.
  */
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 /** Process exit codes. Documented in `sorosentinel help` and the README. */
 export const EXIT = {
