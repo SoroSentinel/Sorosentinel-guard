@@ -17,7 +17,7 @@ sorosentinel check 'web+stellar:tx?xdr=…&network_passphrase=…'
 sorosentinel codes          # what every finding code means
 sorosentinel audit G… --rpc https://…   # how an account is controlled today
 sorosentinel contract C… --rpc https://… --scanner sorosentinel-scan
-sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
+sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel-scan   # an image you built, see below
 sorosentinel watch G… --rpc https://… --webhook https://…/events
 sorosentinel allowances G… --rpc https://… --intel https://…
 sorosentinel link -f tx.txt   # a web playground URL that repeats this check
@@ -160,7 +160,11 @@ their own, and nothing here is a verdict about the contract's intent.
 A Stellar Asset Contract has no WASM to scan and is reported as such (exit 0).
 A code entry larger than Scan's 1 MiB module cap is refused before the scanner
 runs (`unanalyzable`). With `--scanner docker:<image>` the scanner runs as
-`docker run --rm -i --network none --read-only`, so it cannot reach the network.
+`docker run --rm -i --pull never --network none --read-only`, so it cannot reach
+the network and Docker never downloads the image. SoroSentinel does not publish
+one: run `make sandbox` in a
+[Sorosentinel-scan](https://github.com/SoroSentinel/Sorosentinel-scan) checkout,
+which builds it as `sorosentinel-scan`.
 
 `--scanner-sha256 <hex>` pins the scanner binary by hash (local paths only, not
 docker images); a mismatch stops before anything is scanned. `--json` prints a

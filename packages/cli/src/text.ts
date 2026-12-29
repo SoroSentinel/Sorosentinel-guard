@@ -141,7 +141,7 @@ Options
                           Env: SOROSENTINEL_KNOWN
       --asset CODE:ISSUER Read this trustline in "audit"; repeatable
       --scanner <path>    "contract": the pinned scan binary, or
-                          docker:<image> to run it in a sandbox container
+                          docker:<image> to run a local image as a sandbox
       --scanner-sha256    "contract": expected sha256 of the local scan binary
       --every <dur>       "watch": poll interval (60s default, 15s minimum)
       --state <file>      "watch": where the baseline is kept
@@ -391,6 +391,8 @@ export const CONTRACT = {
   scannerMissing: (what: string) => `The scanner (${what}) was not found.`,
   scannerHint: "Install the pinned Scan release, or pass --scanner with its path.",
   dockerHint: "Docker was not found; install it, or pass --scanner with the scan binary's path.",
+  dockerNotStarted: "Docker could not start the scanner image; the code was not scanned.",
+  dockerImageHint: "The image must already be on this machine; it is never downloaded. Build it with `make sandbox` in a Sorosentinel-scan checkout.",
   scannerUnreadable: (p: string) => `Could not read the scanner binary ${p} for its checksum.`,
   scannerTooLarge: (max: number) => `The scanner binary is larger than ${max} bytes.`,
   checksumNeedsFile: "--scanner-sha256 checks a local binary; it cannot check a docker: image.",
