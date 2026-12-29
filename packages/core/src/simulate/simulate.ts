@@ -39,7 +39,8 @@ export type SimulationOutcome =
   | { status: "timeout"; timeoutMs: number }
   | {
       status: "error";
-      reason: "invalid_config" | "network" | "http" | "rpc" | "simulation";
+      /** `network_unconfirmed`: the endpoint did not report the transaction's network, so its reply was dropped. */
+      reason: "invalid_config" | "network" | "http" | "rpc" | "simulation" | "network_unconfirmed";
       httpStatus?: number;
       rpcCode?: number;
     }
@@ -73,7 +74,8 @@ interface Simulated {
 /**
  * Calls `simulateTransaction` on the configured endpoint. Sends only the
  * envelope; never throws. Anything other than a well-formed success is a
- * failure outcome, never a guess.
+ * failure outcome, never a guess. The outcome does not say which network
+ * the endpoint serves; `analyzeAsync` confirms that before using one.
  */
 export async function simulateTransaction(envelopeBase64: string, rpc: RpcConfig): Promise<SimulationOutcome> {
   return (await runSimulation(envelopeBase64, rpc)).outcome;

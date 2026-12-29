@@ -126,7 +126,7 @@ describe("balance effects", () => {
 
   it("account merge moves the whole native balance to the destination", () => {
     const r = effectsOf("benign/account_merge.json");
-    expect(r.uncovered).toEqual([]);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "ledger_data_needed" }]);
     expect(r.accountEffects).toEqual([{ kind: "merge", operationIndex: 0, account: S, destination: OTHER }]);
   });
 
@@ -156,7 +156,16 @@ describe("balance effects", () => {
   it("create claimable balance: the amount leaves the source, no claimant gains yet", () => {
     expect(effectsOf("benign/decode_only_create_claimable_balance.json")).toEqual({
       effects: [eff(S, "native", -30_000_100n, -30_000_000n)],
-      accountEffects: [],
+      accountEffects: [
+        {
+          kind: "create_claimable_balance",
+          operationIndex: 0,
+          account: S,
+          asset: "native",
+          amount: 30_000_000n,
+          claimants: [{ account: OTHER, conditional: false }],
+        },
+      ],
       uncovered: [],
     });
   });
@@ -185,7 +194,7 @@ describe("balance effects", () => {
           amount: "not_checked",
         },
       ],
-      uncovered: [],
+      uncovered: [{ index: 0, reason: "ledger_data_needed" }],
     });
   });
 
@@ -202,7 +211,7 @@ describe("balance effects", () => {
           amount: "not_checked",
         },
       ],
-      uncovered: [],
+      uncovered: [{ index: 0, reason: "ledger_data_needed" }],
     });
     // Only the fee delta appears in balance effects; never a fabricated 0-amount balance credit.
     expect(r.effects).toHaveLength(1);
@@ -227,7 +236,7 @@ describe("balance effects", () => {
 
   it("liquidityPoolDeposit: records the worst-case maximums and the price bounds as exact integers", () => {
     const r = effectsOf("benign/decode_only_liquidity_pool_deposit.json");
-    expect(r.uncovered).toEqual([]);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "ledger_data_needed" }]);
     expect(r.accountEffects).toEqual([
       {
         kind: "liquidity_pool_deposit",
@@ -584,7 +593,7 @@ describe("hostile operations", () => {
         amount: "not_checked",
       },
     ]);
-    expect(r.uncovered).toEqual([]);
+    expect(r.uncovered).toEqual([{ index: 1, reason: "ledger_data_needed" }]);
   });
 
   it("claimClaimableBalance attributes its own muxed operation source and preserves operationIndex", () => {
@@ -612,7 +621,7 @@ describe("hostile operations", () => {
           amount: "not_checked",
         },
       ],
-      uncovered: [],
+      uncovered: [{ index: 0, reason: "ledger_data_needed" }],
     });
   });
 
@@ -757,7 +766,8 @@ describe("hostile operations", () => {
       const res = rawOp(body);
       if (!res.ok) throw new Error(`${label}: ${res.reason}`);
       const r = deriveEffects(res.input);
-      expect(r.uncovered, label).toEqual([]);
+      // The reserves of a claimable balance are only on the ledger; the others are fixed.
+      expect(r.uncovered, label).toEqual(label === "claimableBalance" ? [{ index: 0, reason: "ledger_data_needed" }] : []);
       expect(r.effects, label).toEqual([eff(S, "native", -100n, 0n)]);
       expect(r.accountEffects, label).toEqual([expected]);
     }
@@ -894,7 +904,7 @@ describe("hostile operations", () => {
 describe("account-control effects (sponsorship, liquidity pool, trustline flags)", () => {
   it("liquidity pool withdraw surfaces pool-share outflow and minimum received bounds", () => {
     const r = effectsOf("benign/decode_only_liquidity_pool_withdraw.json");
-    expect(r.uncovered).toEqual([]);
+    expect(r.uncovered).toEqual([{ index: 0, reason: "ledger_data_needed" }]);
     expect(r.accountEffects).toEqual([
       {
         kind: "pool_withdraw",

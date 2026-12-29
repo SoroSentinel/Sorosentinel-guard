@@ -7,7 +7,7 @@ import { contractEffects, type ContractEffects } from "./effects/contract.ts";
 import { deriveEffects } from "./effects/derive.ts";
 import type { AccountEffect, BalanceEffect, EffectsResult } from "./effects/types.ts";
 import { lookupEntitySignals, type IntelApiConfig } from "./intel/api.ts";
-import { collectEntities, lookup, type ContractRole, type CounterpartyHit, type Entities } from "./intel/lookup.ts";
+import { collectEntities, everyCounterpartyAnswered, lookup, type ContractRole, type CounterpartyHit, type Entities } from "./intel/lookup.ts";
 import { checkSnapshot, type SnapshotRejection } from "./intel/snapshot.ts";
 import { lookupMemoRequired, memoDestinations, type MemoLookup } from "./memo/memo-required.ts";
 import { accountControl } from "./rules/account-control.ts";
@@ -17,6 +17,7 @@ import { networkUnknown, networkUnknownFinding } from "./rules/network-unknown.t
 import { noExpiry } from "./rules/no-expiry.ts";
 import { signerAdded } from "./rules/signer-added.ts";
 import { orderFindings, type Finding, type Rule, type RuleContext } from "./rules/types.ts";
+import { servesNetwork } from "./rpc/network.ts";
 import { runSimulation, type RpcConfig, type SimulationOutcome } from "./simulate/simulate.ts";
 
 export type AnalysisStatus = "findings_present" | "no_issues_found" | "partial" | "unanalyzable";
@@ -29,7 +30,7 @@ export type NotChecked =
   | "NC-EXECUTION-TIME"
   /** Counterparties were not looked up in the Intel snapshot. */
   | "NC-COUNTERPARTY-SIGNALS"
-  /** Some operations have no derived effects yet, or carry invalid values. */
+  /** Some operations have no derived effects yet, carry invalid values, or move an amount only the ledger knows. */
   | "NC-OPERATION-EFFECTS"
   /** Soroban invocations were not simulated. */
   | "NC-SIMULATION"
@@ -247,8 +248,10 @@ async function simulate(
 
   // Re-encoded from the decoded envelope: the endpoint simulates exactly what was analyzed.
   const envelope = xdr.TransactionEnvelope.fromXdr(envelopeBase64, "base64").toXdr("base64");
-  const { outcome, trace } = await runSimulation(envelope, ctx.rpc);
+  const [{ outcome, trace }, sameNetwork] = await Promise.all([runSimulation(envelope, ctx.rpc), servesNetwork(ctx.rpc, ctx.networkPassphrase)]);
   if (outcome.status !== "ok" || trace === null) return { outcome, simulated: null };
+  // On another network the same contract address can hold other code and other balances, or none.
+  if (!sameNetwork) return { outcome: { status: "error", reason: "network_unconfirmed" }, simulated: null };
 
   // The network allows one invocation per transaction; anything else is not attributed.
   const contract = invocations === 1 ? contractEffects(trace, ctx.networkPassphrase) : undefined;
@@ -362,21 +365,21 @@ function snapshotCounterparties(entities: Entities, ctx: AnalyzeContext, network
   });
   if (!check.ok) return { status: check.reason, hits: [], checked: false };
   const { hits, unresolved } = lookup(entities, network, check.entries);
-  return { status: "verified", version: check.snapshot.version, hits, checked: !entities.contractsUnchecked && unresolved === 0 };
+  return { status: "verified", version: check.snapshot.version, hits, checked: everyCounterpartyAnswered(entities, hits, unresolved) };
 }
 
 /**
  * The snapshot first, and Intel's API only when the snapshot could not settle
- * the counterparties and the integrator configured an endpoint. A verified
- * snapshot that could not name every entity (contract creation, an
- * uncanonicalizable key) is a structural gap the API cannot fill either, so it
- * is not asked. Any API failure leaves the snapshot's own answer: unchecked.
+ * the counterparties and the integrator configured an endpoint. A gap in a
+ * verified snapshot (contract creation, an uncanonicalizable key, an entity type
+ * Intel does not cover) is one the API cannot fill either, so it is not asked.
+ * Any API failure leaves the snapshot's own answer: unchecked.
  */
 async function counterpartiesOf(entities: Entities, ctx: AnalyzeContext, network: Network): Promise<Counterparties> {
   const fromSnapshot = snapshotCounterparties(entities, ctx, network);
-  // A verified snapshot is the local answer even when a structural gap (an unnamed
-  // contract, an uncanonicalizable key) leaves counterparties unchecked. The API
-  // cannot fill that gap, and a verified snapshot never sends user data anywhere.
+  // A verified snapshot is the local answer even when a gap (an unnamed contract,
+  // an uncanonicalizable key, an uncovered type) leaves counterparties unchecked.
+  // The API cannot fill that gap, and a verified snapshot never sends user data anywhere.
   if (fromSnapshot.checked || fromSnapshot.status === "verified" || ctx.intel === undefined) return fromSnapshot;
   if (network === "unknown" || ctx.asOf === undefined || !Number.isFinite(ctx.asOf.getTime())) return fromSnapshot;
   const reply = await lookupEntitySignals(entities, network, ctx.intel, ctx.asOf);

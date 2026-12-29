@@ -197,11 +197,38 @@ describe("sorosentinel contract", () => {
 
   it("exits 5 when docker is missing, with a docker hint", async () => {
     const r = await run(
-      ["contract", CONTRACT, "--rpc", RPC, "--scanner", "docker:sorosentinel/scan:0.1.0"],
+      ["contract", CONTRACT, "--rpc", RPC, "--scanner", "docker:sorosentinel-scan"],
       { fetch: rpc(instanceEntry(), codeEntry(WASM)), run: () => Promise.resolve({ ok: false, reason: "not_found", status: null, stderr: "" }) },
     );
     expect(r.code).toBe(EXIT.config);
     expect(r.err).toContain("Docker was not found");
+  });
+
+  it("runs a docker image without letting docker download it", async () => {
+    const calls: { command: string; args: readonly string[] }[] = [];
+    const r = await run(["contract", CONTRACT, "--rpc", RPC, "--scanner", "docker:sorosentinel-scan"], {
+      fetch: rpc(instanceEntry(), codeEntry(WASM)),
+      run: (c) => {
+        calls.push(c);
+        return Promise.resolve({ ok: false, reason: "failed", status: 125, stderr: "Unable to find image 'sorosentinel-scan:latest' locally" });
+      },
+    });
+    expect(calls.map((c) => [c.command, ...c.args].join(" "))).toEqual([
+      "docker run --rm -i --pull never --network none --read-only sorosentinel-scan - --format json",
+    ]);
+    expect(r.code).toBe(EXIT.config);
+    expect(r.err).toContain("make sandbox");
+  });
+
+  it("refuses an image name that docker would read as an option", async () => {
+    const r = await run(["contract", CONTRACT, "--rpc", RPC, "--scanner", "docker:--privileged"], {
+      fetch: rpc(instanceEntry(), codeEntry(WASM)),
+      run: () => {
+        throw new Error("docker must not run");
+      },
+    });
+    expect(r.code).toBe(EXIT.config);
+    expect(r.err).toContain("docker:<image>");
   });
 
   it("returns partial (3) when the sandbox times out", async () => {

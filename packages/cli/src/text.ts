@@ -50,8 +50,8 @@ export const FINDING_DESCRIPTION: Record<FindingCode, string> = {
 export const NOT_CHECKED_DESCRIPTION: Record<NotChecked, string> = {
   "NC-DECODE": "The input could not be decoded, so nothing else was checked.",
   "NC-EXECUTION-TIME": "Contract code or ledger state can change between this check and execution.",
-  "NC-COUNTERPARTY-SIGNALS": "Accounts, assets and contracts were not looked up in Intel data.",
-  "NC-OPERATION-EFFECTS": "Some operations have no derived effects yet; their balance changes are not shown.",
+  "NC-COUNTERPARTY-SIGNALS": "Some accounts, assets or contracts were not checked against Intel data.",
+  "NC-OPERATION-EFFECTS": "The balance changes of some operations could not be worked out in full.",
   "NC-SIMULATION": "Soroban invocations were not simulated.",
   "NC-NETWORK-COVERAGE": "The network has no Intel coverage.",
   "NC-MEMO-REQUIRED": "Destinations were not checked for a SEP-29 memo requirement.",
@@ -59,7 +59,8 @@ export const NOT_CHECKED_DESCRIPTION: Record<NotChecked, string> = {
 
 /** How to clear a not-checked code, when a flag can. */
 export const NOT_CHECKED_HINT: Partial<Record<NotChecked, string>> = {
-  "NC-COUNTERPARTY-SIGNALS": "pass --snapshot <file> --pin <id>=<key>, or --intel <https url>",
+  "NC-COUNTERPARTY-SIGNALS":
+    "to check assets, pass --snapshot <file> --pin <id>=<key>, or --intel <https url>; Intel has no data about accounts or contracts yet",
   "NC-SIMULATION": "pass --rpc <https url> to simulate",
   "NC-MEMO-REQUIRED": "pass --rpc <https url> to read the destinations' data entries",
 };
@@ -140,7 +141,7 @@ Options
                           Env: SOROSENTINEL_KNOWN
       --asset CODE:ISSUER Read this trustline in "audit"; repeatable
       --scanner <path>    "contract": the pinned scan binary, or
-                          docker:<image> to run it in a sandbox container
+                          docker:<image> to run a local image as a sandbox
       --scanner-sha256    "contract": expected sha256 of the local scan binary
       --every <dur>       "watch": poll interval (60s default, 15s minimum)
       --state <file>      "watch": where the baseline is kept
@@ -390,6 +391,8 @@ export const CONTRACT = {
   scannerMissing: (what: string) => `The scanner (${what}) was not found.`,
   scannerHint: "Install the pinned Scan release, or pass --scanner with its path.",
   dockerHint: "Docker was not found; install it, or pass --scanner with the scan binary's path.",
+  dockerNotStarted: "Docker could not start the scanner image; the code was not scanned.",
+  dockerImageHint: "The image must already be on this machine; it is never downloaded. Build it with `make sandbox` in a Sorosentinel-scan checkout.",
   scannerUnreadable: (p: string) => `Could not read the scanner binary ${p} for its checksum.`,
   scannerTooLarge: (max: number) => `The scanner binary is larger than ${max} bytes.`,
   checksumNeedsFile: "--scanner-sha256 checks a local binary; it cannot check a docker: image.",
@@ -419,7 +422,7 @@ export const WATCH = {
   recovered: "The endpoint answers again; watching resumed.",
   historyGap: (missed: number) => `The ledger advanced ${missed} ledgers since the last poll, beyond the endpoint's retention window; changes in that gap may be missed.`,
   accountMissing: "No account ledger entry at this address; it may have been merged. Watching continues.",
-  webhookFailed: (url: string, attempts: number) => `Could not deliver an event to ${url} after ${attempts} attempts; polling continues.`,
+  webhookFailed: (host: string, attempts: number) => `Could not deliver an event to ${host} after ${attempts} attempts; polling continues.`,
   execFailed: (cmd: string) => `Could not run ${cmd}; polling continues.`,
 } as const;
 

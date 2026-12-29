@@ -1,7 +1,7 @@
 import { KeyError, normalizeKey } from "../canonical/key.ts";
 import { isRecord, postJson, type ExchangeFailure, type RpcConfig } from "../rpc/transport.ts";
 import { MAX_FUTURE_SKEW_SECONDS } from "./snapshot.ts";
-import { eachEntity, flaggedHits, type Entities, type HitType } from "./lookup.ts";
+import { eachEntity, everyCounterpartyAnswered, flaggedHits, type Entities, type HitType } from "./lookup.ts";
 import type { CounterpartyHit } from "./lookup.ts";
 
 /**
@@ -84,10 +84,7 @@ export async function lookupEntitySignals(
       unresolved++;
     }
   }
-  // As in the snapshot lookup, an unnamed contract (creation, Wasm upload) or an
-  // uncanonicalizable key leaves counterparties not fully checked.
-  const checked = unresolved === 0 && !entities.contractsUnchecked;
-  if (requested.length === 0) return { ok: true, hits: [], checked };
+  if (requested.length === 0) return { ok: true, hits: [], checked: everyCounterpartyAnswered(entities, [], unresolved) };
   if (requested.length > MAX_INTEL_BATCH) return { ok: false, failure: { status: "too_many", count: requested.length } };
   if (!isHttpsEndpoint(intel.url)) return { ok: false, failure: { status: "error", reason: "invalid_config" } };
 
@@ -97,7 +94,10 @@ export async function lookupEntitySignals(
   const flagged = parseSignals(reply.json, network, requested, asOf);
   if (flagged === null) return { ok: false, failure: { status: "unexpected_response" } };
   if (typeof flagged === "string") return { ok: false, failure: { status: "as_of", reason: flagged } };
-  return { ok: true, hits: flaggedHits(entities, flagged), checked };
+  // As in the snapshot lookup, an unnamed contract, an uncanonicalizable key or
+  // `no_signals` for a type Intel does not cover leaves counterparties unchecked.
+  const hits = flaggedHits(entities, flagged);
+  return { ok: true, hits, checked: everyCounterpartyAnswered(entities, hits, unresolved) };
 }
 
 /** One result per requested entity, in request order, or why the response is unusable. */

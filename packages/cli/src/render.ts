@@ -355,6 +355,12 @@ function accountFields(c: AccountEffect): [string, string][] {
       return [["destination", c.destination]];
     case "merge":
       return [["destination", c.destination]];
+    case "create_claimable_balance":
+      return [
+        ["asset", assetLabel(c.asset)],
+        ["amount_stroops", c.amount.toString()],
+        ...c.claimants.map((x): [string, string] => [x.conditional ? "claimant_with_conditions" : "claimant", x.account]),
+      ];
     case "clawback_claimable_balance":
     case "claim_claimable_balance":
       return [

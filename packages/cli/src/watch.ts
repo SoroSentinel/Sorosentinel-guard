@@ -425,7 +425,8 @@ async function deliver(req: WatchRequest, line: string, event: WatchEvent): Prom
     ...event,
     event: "webhook_failed",
     at: req.now().toISOString(),
-    message: WATCH.webhookFailed(url, WEBHOOK_ATTEMPTS),
+    // Host only: a webhook URL's path or query is often its secret, and this line goes to logs.
+    message: WATCH.webhookFailed(new URL(url).host, WEBHOOK_ATTEMPTS),
   };
   req.out(JSON.stringify(failed) + "\n");
 }

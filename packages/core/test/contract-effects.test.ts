@@ -106,6 +106,8 @@ function success(result: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), { status: 200 });
 }
 
+const network = () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { passphrase: PASSPHRASE } }), { status: 200 });
+
 function snapshot(flagged: [string, string][]): Snapshot {
   const s: Snapshot = {
     format_version: 1,
@@ -122,7 +124,10 @@ function snapshot(flagged: [string, string][]): Snapshot {
 }
 
 function ctx(result: Record<string, unknown>, extra: Partial<AnalyzeContext> = {}): AnalyzeContext {
-  const f = (() => Promise.resolve(success(result))) as unknown as typeof fetch;
+  const f = ((_url: unknown, init?: RequestInit) => {
+    const { method } = JSON.parse(String(init?.body)) as { method: string };
+    return Promise.resolve(method === "getNetwork" ? network() : success(result));
+  }) as unknown as typeof fetch;
   return { networkPassphrase: PASSPHRASE, rpc: { url: "https://rpc.example.test/", fetch: f }, ...extra };
 }
 
@@ -141,7 +146,8 @@ describe("contract effects from simulation", () => {
       invoke.xdr,
       ctx(
         { events: [sacTransfer(S, OTHER, 100n)], stateChanges: [trustlineChange(S, 500n, 400n), trustlineChange(OTHER, null, 100n)] },
-        withSnapshot([]),
+        // Both counterparties are known to Intel, so only the effects decide whether the check is complete.
+        withSnapshot([["contract", INVOKED], ["account", OTHER]]),
       ),
     );
     expect(contractEffects(r)).toEqual([
@@ -149,7 +155,7 @@ describe("contract effects from simulation", () => {
       { account: OTHER, asset: USDC_KEY, deltaMin: 100n, deltaMax: 100n, assurance: "ledger" },
     ]);
     expect(r.notChecked).toEqual(["NC-EXECUTION-TIME"]);
-    expect(r.status).toBe("no_issues_found");
+    expect(r.status).toBe("findings_present");
   });
 
   it("reads the CAP-67 map form of transfer data", async () => {

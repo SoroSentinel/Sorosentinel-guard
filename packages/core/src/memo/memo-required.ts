@@ -5,6 +5,7 @@ import { assertNever } from "../assert-never.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import { accountRef } from "../decode/account.ts";
 import { accountId } from "../effects/asset.ts";
+import { servesNetwork } from "../rpc/network.ts";
 import { callRpc, isLedger, isRecord, type RpcConfig } from "../rpc/transport.ts";
 import { MAX_SIMULATION_RESPONSE_BYTES } from "../simulate/simulate.ts";
 
@@ -96,10 +97,9 @@ const NOT_CHECKED: MemoLookup = { ok: false };
 
 /**
  * Reads the SEP-29 data entry of each account in one `getLedgerEntries`
- * request, and confirms with `getNetwork` that the endpoint serves the
- * network the transaction is signed for (another network's ledger says
- * nothing about these accounts). Sends only the ledger keys. Never throws;
- * any failure or unexpected response leaves every account unchecked.
+ * request, and only uses the answer once the endpoint confirmed that it serves
+ * the network the transaction is signed for. Sends only the ledger keys. Never
+ * throws; any failure or unexpected response leaves every account unchecked.
  */
 export async function lookupMemoRequired(accounts: readonly string[], rpc: RpcConfig, networkPassphrase: string): Promise<MemoLookup> {
   const unique = [...new Set(accounts)].sort();
@@ -107,12 +107,11 @@ export async function lookupMemoRequired(accounts: readonly string[], rpc: RpcCo
   if (unique.length > MAX_LEDGER_KEYS || !unique.every((a) => StrKey.isValidEd25519PublicKey(a))) return NOT_CHECKED;
 
   const keys = new Map(unique.map((a) => [dataKey(a).toXdr("base64"), a]));
-  const [entries, network] = await Promise.all([
+  const [entries, sameNetwork] = await Promise.all([
     callRpc(rpc, "getLedgerEntries", { keys: [...keys.keys()] }, MAX_SIMULATION_RESPONSE_BYTES),
-    callRpc(rpc, "getNetwork", {}, MAX_SIMULATION_RESPONSE_BYTES),
+    servesNetwork(rpc, networkPassphrase),
   ]);
-  if (!network.ok || networkField(network.result, "passphrase") !== networkPassphrase) return NOT_CHECKED;
-  if (!entries.ok) return NOT_CHECKED;
+  if (!sameNetwork || !entries.ok) return NOT_CHECKED;
   return parseEntries(entries.result, keys);
 }
 
@@ -157,9 +156,5 @@ function sameBytes(bytes: Uint8Array, ascii: string): boolean {
 }
 
 function entriesField<K extends keyof Api.RawGetLedgerEntriesResponse>(result: Record<string, unknown>, key: K): unknown {
-  return Object.hasOwn(result, key) ? result[key] : undefined;
-}
-
-function networkField<K extends keyof Api.GetNetworkResponse>(result: Record<string, unknown>, key: K): unknown {
   return Object.hasOwn(result, key) ? result[key] : undefined;
 }

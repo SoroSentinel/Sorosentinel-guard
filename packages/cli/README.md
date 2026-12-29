@@ -17,7 +17,7 @@ sorosentinel check 'web+stellar:tx?xdr=…&network_passphrase=…'
 sorosentinel codes          # what every finding code means
 sorosentinel audit G… --rpc https://…   # how an account is controlled today
 sorosentinel contract C… --rpc https://… --scanner sorosentinel-scan
-sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel/scan:0.1.0
+sorosentinel contract C… --rpc https://… --scanner docker:sorosentinel-scan   # an image you built, see below
 sorosentinel watch G… --rpc https://… --webhook https://…/events
 sorosentinel allowances G… --rpc https://… --intel https://…
 sorosentinel link -f tx.txt   # a web playground URL that repeats this check
@@ -27,7 +27,9 @@ sorosentinel snapshot fetch --pin snapshot-2026=<G… or 64 hex>
 The package is published as `sorosentinel.tgz` on this repo's
 [GitHub releases](https://github.com/SoroSentinel/Sorosentinel-guard/releases/latest),
 not on the npm registry; npm installs it straight from the URL. Each release
-lists the file's SHA-256. From a clone you can also run
+lists the file's SHA-256, and releases after 0.2.0 carry build provenance: `gh
+attestation verify sorosentinel.tgz --repo SoroSentinel/Sorosentinel-guard`
+shows that this repo's release workflow built the file. From a clone you can also run
 `node packages/cli/src/bin.ts …` (Node 22.18+ and 23.6+ run the TypeScript
 directly; on 22.12 to 22.17, add `--experimental-strip-types`).
 
@@ -45,9 +47,11 @@ make package-check    # packs it, installs the tarball in an empty folder, runs 
 
 To release, bump `version` in `packages/cli/package.json` and `VERSION` in
 `src/check.ts` (the build fails if they differ), merge, then push a tag
-`cli-v<version>` on that commit. `.github/workflows/cli-release.yml` checks the
-tag matches, runs `make verify` and `make package-check`, and attaches
-`sorosentinel.tgz` with its SHA-256 to a new GitHub release marked latest.
+`cli-v<version>` on that commit. `.github/workflows/cli-release.yml` checks that
+the tag matches and that its commit is on `main`, and runs `make verify` and
+`make package-check`. A second job, which runs no project or dependency code,
+signs the provenance and attaches `sorosentinel.tgz` with its SHA-256 to a new
+GitHub release marked latest.
 
 The build bundles the CLI, the MCP server and guard-core into plain ESM. It
 stops with an error if a `.ts` or workspace import is left over, if a file
@@ -156,7 +160,11 @@ their own, and nothing here is a verdict about the contract's intent.
 A Stellar Asset Contract has no WASM to scan and is reported as such (exit 0).
 A code entry larger than Scan's 1 MiB module cap is refused before the scanner
 runs (`unanalyzable`). With `--scanner docker:<image>` the scanner runs as
-`docker run --rm -i --network none --read-only`, so it cannot reach the network.
+`docker run --rm -i --pull never --network none --read-only`, so it cannot reach
+the network and Docker never downloads the image. SoroSentinel does not publish
+one: run `make sandbox` in a
+[Sorosentinel-scan](https://github.com/SoroSentinel/Sorosentinel-scan) checkout,
+which builds it as `sorosentinel-scan`.
 
 `--scanner-sha256 <hex>` pins the scanner binary by hash (local paths only, not
 docker images); a mismatch stops before anything is scanned. `--json` prints a
@@ -186,7 +194,8 @@ If the ledger moves past RPC's retention window between polls, it emits
 (maybe merged) is reported and polling continues.
 
 `--webhook <https url>` POSTs each event (https only) with retries and backoff
-and never blocks polling; a delivery failure is reported as `webhook_failed`.
+and never blocks polling; a delivery failure is reported as `webhook_failed`,
+which names the webhook's host but not the rest of its URL.
 `--exec <path>` runs one program per event with the event on stdin and no
 arguments (no shell). An `S…` seed is refused everywhere and never echoed.
 

@@ -1,4 +1,4 @@
-import { Keypair, StrKey } from "@stellar/stellar-sdk/base";
+import { Account, Asset, Claimant, Keypair, Networks, Operation, StrKey, TransactionBuilder } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { checkBook, MAX_ENTRIES, parseBook } from "../src/addressbook.ts";
@@ -123,6 +123,18 @@ describe("check --known", () => {
     const r = await run([...args, "--fail-on", "none"], { files: files(LOOKALIKE) });
     expect(r.code).toBe(EXIT.partial);
     expect(r.out).toContain("LOOKALIKE");
+  });
+
+  it("a lookalike that can claim a claimable balance fails the check too", async () => {
+    const tx = new TransactionBuilder(new Account(SOURCE, "1"), { fee: "100", networkPassphrase: Networks.PUBLIC })
+      .setTimebounds(0, 1)
+      .addOperation(Operation.createClaimableBalance({ asset: Asset.native(), amount: "10000", claimants: [new Claimant(LOOKALIKE)] }))
+      .build();
+    const input = JSON.stringify({ xdr: tx.toXDR(), network_passphrase: Networks.PUBLIC });
+    const r = await run(args, { files: { "tx.json": input, "book.txt": `${DEST} Exchange\n${SOURCE} me` } });
+    expect(r.code).toBe(EXIT.findings);
+    expect(r.out).toContain("create_claimable_balance");
+    expect(r.out).toContain(LOOKALIKE);
   });
 
   it("all addresses known: no lookalike, exit from the analysis", async () => {

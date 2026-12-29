@@ -24,6 +24,8 @@ export type UncoveredReason =
   | "not_derived_yet"
   /** The operation carries values the network would reject (non-positive amount, malformed asset code). */
   | "invalid_operation"
+  /** The operation's effect is listed, but its asset or amount is only in a ledger entry the transaction names. */
+  | "ledger_data_needed"
   /** Simulation succeeded, but its events or state changes could not be read. */
   | "contract_events_malformed"
   /**
@@ -72,6 +74,19 @@ export type AccountEffect =
   | { kind: "inflation_destination"; operationIndex: number; account: string; destination: string }
   /** The account is removed and its entire native balance moves to `destination` (amount unknown without ledger data). */
   | { kind: "merge"; operationIndex: number; account: string; destination: string }
+  /**
+   * Claimable balance created by `account`: `amount` of `asset` leaves it (also a
+   * balance effect), and any of `claimants` can take all of it later. Order as in
+   * the operation.
+   */
+  | {
+      kind: "create_claimable_balance";
+      operationIndex: number;
+      account: string;
+      asset: string;
+      amount: bigint;
+      claimants: ClaimantRef[];
+    }
   /** Claimable balance clawed back by `account` (asset and amount are on-chain only, unknown without RPC lookup). */
   | { kind: "clawback_claimable_balance"; operationIndex: number; account: string; balanceId: string; amount: "not_checked" }
   /** Claimable balance claimed by `account` (asset and amount are on-chain only, unknown without RPC lookup; never misstated as 0). */
@@ -128,6 +143,13 @@ export type AccountEffect =
   /** Soroban state restoration: `footprintKeyCount` archived keys in the transaction footprint are restored. */
   | { kind: "restore_footprint"; operationIndex: number; account: string; footprintKeyCount: number };
 
+/** An account that can take a claimable balance. */
+export interface ClaimantRef {
+  account: string;
+  /** The claim depends on a predicate (time limits, or never); false when the claimant can always claim. */
+  conditional: boolean;
+}
+
 /** A price as the exact fraction the operation carries (both positive). */
 export interface PoolPrice {
   n: number;
@@ -139,6 +161,10 @@ export interface EffectsResult {
   effects: BalanceEffect[];
   /** Non-balance changes, in operation order. */
   accountEffects: AccountEffect[];
-  /** Any entry here means the effects are incomplete: the analysis is at best `partial`. */
+  /**
+   * Any entry here means the effects are incomplete: the analysis is at best
+   * `partial`. An operation can be listed here and still have an account effect
+   * that says what is known about it.
+   */
   uncovered: UncoveredOperation[];
 }

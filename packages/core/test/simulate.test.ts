@@ -22,14 +22,20 @@ interface Call {
   init: RequestInit | undefined;
 }
 
+/** An endpoint on the invocation's network that answers every other method with `respond`. */
 function fakeFetch(respond: () => Response | Promise<Response>): { fetch: typeof fetch; calls: Call[] } {
   const calls: Call[] = [];
   const f = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     calls.push({ url: String(input), init });
+    if (methodOf(init) === "getNetwork") {
+      return Promise.resolve(json({ jsonrpc: "2.0", id: 1, result: { passphrase: invoke.network_passphrase, protocolVersion: 23 } }));
+    }
     return Promise.resolve(respond());
   };
   return { fetch: f as typeof fetch, calls };
 }
+
+const methodOf = (init: RequestInit | undefined): string => (JSON.parse(String(init?.body)) as { method: string }).method;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -113,10 +119,9 @@ describe("analyzeAsync simulation", () => {
     const { notChecked: _m, ...sync } = analyze(invoke.xdr, { networkPassphrase: invoke.network_passphrase });
     expect(rest).toEqual(sync);
 
-    // Only the envelope goes to the configured endpoint.
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe(URL_);
-    expect(calls[0]?.init?.method).toBe("POST");
+    // Only the envelope goes to the configured endpoint, plus a question that says nothing about it.
+    expect(calls.map((c) => [c.url, c.init?.method])).toEqual([[URL_, "POST"], [URL_, "POST"]]);
+    expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ jsonrpc: "2.0", id: 1, method: "getNetwork", params: {} });
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
       jsonrpc: "2.0",
       id: 1,

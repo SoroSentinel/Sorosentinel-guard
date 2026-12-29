@@ -569,6 +569,17 @@ describe("every result variant renders", () => {
     { kind: "bump_sequence", operationIndex: 13, account: ACCOUNT, bumpTo: 123_456_800n },
     { kind: "extend_footprint_ttl", operationIndex: 14, account: ACCOUNT, extendTo: 100_000, footprintKeyCount: 3 },
     { kind: "restore_footprint", operationIndex: 15, account: ACCOUNT, footprintKeyCount: 2 },
+    {
+      kind: "create_claimable_balance",
+      operationIndex: 16,
+      account: ACCOUNT,
+      asset: `USDC:${OTHER}`,
+      amount: 70_000_001n,
+      claimants: [
+        { account: OTHER, conditional: false },
+        { account: ACCOUNT, conditional: true },
+      ],
+    },
   ];
 
   it("handles all account effect kinds", () => {
@@ -597,6 +608,10 @@ describe("every result variant renders", () => {
       "extend_to_ledgers",
       "footprint_key_count",
       "restore_footprint",
+      "create_claimable_balance",
+      "70000001",
+      `claimant ${OTHER}`,
+      `claimant_with_conditions ${ACCOUNT}`,
     ]) {
       expect(text, expected).toContain(expected);
     }

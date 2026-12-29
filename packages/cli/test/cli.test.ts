@@ -23,6 +23,8 @@ function lint(text: string): void {
 }
 
 const payment = fixture("tx/benign", "payment_native");
+/** Names no other account, so it can be checked completely. */
+const offer = fixture("tx/benign", "decode_only_manage_sell_offer");
 const takeover = fixture("tx/hostile", "padding_buried_set_options");
 
 describe("every transaction fixture", () => {
@@ -572,7 +574,7 @@ describe("exit-code contract across check, snapshot, audit, allowances, and cont
         pin,
         "--rpc",
         "https://rpc.example.test",
-        payment.xdr,
+        offer.xdr,
       ],
       opts: {
         files: { "snap.json": makeSignedSnapshot(false, "public") },
@@ -584,6 +586,33 @@ describe("exit-code contract across check, snapshot, audit, allowances, and cont
         },
       },
       expected: EXIT.noIssues,
+    },
+    {
+      label: "check: partial (verified snapshot + RPC, but Intel has no data about the recipient)",
+      argv: [
+        "check",
+        "--as-of",
+        AS_OF,
+        "--network",
+        "public",
+        "--snapshot",
+        "snap.json",
+        "--pin",
+        pin,
+        "--rpc",
+        "https://rpc.example.test",
+        payment.xdr,
+      ],
+      opts: {
+        files: { "snap.json": makeSignedSnapshot(false, "public") },
+        fetch: async (_url: string, body: string) => {
+          const req = JSON.parse(body) as { method?: string };
+          if (req.method === "getNetwork") return rpcReply({ passphrase: Networks.PUBLIC });
+          if (req.method === "getLedgerEntries") return rpcReply({ entries: [], latestLedger: 100 });
+          return rpcReply({});
+        },
+      },
+      expected: EXIT.partial,
     },
     {
       label: "check: findings_present",

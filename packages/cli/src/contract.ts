@@ -186,11 +186,17 @@ interface ScanReport {
 function scannerInvocation(scanner: string): { command: string; args: string[]; docker: boolean } {
   if (scanner.startsWith("docker:")) {
     const image = scanner.slice("docker:".length);
-    if (image.trim() === "") throw new CliError(EXIT.config, "scanner_unavailable", CONTRACT.badScanner);
-    return { command: "docker", args: ["run", "--rm", "-i", "--network", "none", "--read-only", image, "-", "--format", "json"], docker: true };
+    // A leading "-" would be read by docker as an option, not as an image.
+    if (image.trim() === "" || image.startsWith("-")) throw new CliError(EXIT.config, "scanner_unavailable", CONTRACT.badScanner);
+    // Never pulled: a name nobody owns on a registry could be claimed by anyone, and the scanner's word is taken as fact.
+    const sandbox = ["run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only"];
+    return { command: "docker", args: [...sandbox, image, "-", "--format", "json"], docker: true };
   }
   return { command: scanner, args: ["-", "--format", "json"], docker: false };
 }
+
+/** `docker run` exits 125 when docker itself failed, before the scanner started: here, most often a missing image. */
+const DOCKER_NOT_STARTED = 125;
 
 async function verifyScanner(req: ContractRequest): Promise<void> {
   if (req.scannerSha256 === null) return;
@@ -221,6 +227,9 @@ async function scanWasm(req: ContractRequest, wasm: Uint8Array, sha256: string):
       case "too_large":
         throw new CliError(EXIT.unanalyzable, "scanner_output", CONTRACT.scannerOutputTooLarge);
       case "failed": {
+        if (invocation.docker && outcome.status === DOCKER_NOT_STARTED) {
+          throw new CliError(EXIT.config, "scanner_unavailable", CONTRACT.dockerNotStarted, CONTRACT.dockerImageHint);
+        }
         const code = scanErrorCode(outcome.stderr);
         throw new CliError(EXIT.unanalyzable, code === null ? "scanner_failed" : `scan_${code}`, CONTRACT.scannerFailed(code === null ? `exit ${outcome.status ?? "unknown"}` : code));
       }
