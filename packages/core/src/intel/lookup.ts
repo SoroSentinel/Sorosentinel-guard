@@ -2,6 +2,7 @@ import { StrKey, type xdr } from "@stellar/stellar-sdk/base";
 
 import { assertNever } from "../assert-never.ts";
 import { canonicalKey, snapshotHash } from "../canonical/key.ts";
+import { authorizedCalls } from "../decode/auth-entry.ts";
 import type { AnalysisInput } from "../decode/envelope.ts";
 import type { EffectsResult } from "../effects/types.ts";
 
@@ -15,7 +16,7 @@ export type AccountRole =
   | "sponsored"
   | "claimant";
 export type AssetRole = "balance" | "trustline";
-/** `invoked`: called by the transaction. `balance`: holds a balance that changes. `token`: a non-SAC token whose balances change. */
+/** `invoked`: called by the transaction, or by an invocation it authorizes. `balance`: holds a balance that changes. `token`: a non-SAC token whose balances change. */
 export type ContractRole = "invoked" | "balance" | "token";
 
 /** The entity types Guard asks Intel about; a transaction never touches a `wasm_hash` or a `domain`. */
@@ -43,7 +44,7 @@ export interface Entities {
   accounts: Map<string, Set<AccountRole>>;
   assets: Map<string, Set<AssetRole>>;
   contracts: Map<string, Set<ContractRole>>;
-  /** Some invocation names no existing contract to look up (contract creation, Wasm upload). */
+  /** Some invocation names no existing contract to look up (contract creation, Wasm upload), or an authorization is too large to read. */
   contractsUnchecked: boolean;
   /** The transaction's own source account: looked up like any other, but not a counterparty. */
   ownAccount?: string;
@@ -69,6 +70,10 @@ export function collectEntities(input: AnalysisInput, effects: EffectsResult): E
     const invoked = invokedContract(op.body.invokeHostFunctionOp.hostFunction);
     if (invoked === null) contractsUnchecked = true;
     else addContract(invoked, "invoked");
+    // The called contract can be harmless and the ones it is authorized to call not.
+    const authorized = authorizedCalls(op.body.invokeHostFunctionOp.auth);
+    for (const c of authorized.contracts) addContract(c, "invoked");
+    if (authorized.unchecked) contractsUnchecked = true;
   }
   // Contract-derived effects use contract addresses as holders and as token keys.
   for (const e of effects.effects) {

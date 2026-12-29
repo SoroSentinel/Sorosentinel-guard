@@ -92,6 +92,27 @@ export function decodeAuthEntry(authEntryBase64: string, networkPassphrase: stri
   };
 }
 
+/** The contracts a set of authorization entries calls, at any depth. */
+export interface AuthorizedCalls {
+  /** `C…` addresses, deduped and sorted. */
+  contracts: string[];
+  /** Some call names no existing contract, or a tree is past Guard's caps and was not read to the end. */
+  unchecked: boolean;
+}
+
+/**
+ * Every contract the entries of a transaction authorize, not only the one it
+ * calls: signing covers the whole tree. The caps apply to all entries together.
+ */
+export function authorizedCalls(entries: readonly xdr.SorobanAuthorizationEntry[]): AuthorizedCalls {
+  const acc: Tree = { nodes: 0, contracts: new Set(), unchecked: false };
+  for (const e of entries) {
+    // Contracts found before a tree outgrows the caps are kept: a hit among them still counts.
+    if (!readInvocations(e.rootInvocation, 1, acc).ok) acc.unchecked = true;
+  }
+  return { contracts: [...acc.contracts].sort(), unchecked: acc.unchecked };
+}
+
 /** Everything an entry requires of the signer except the signature itself. */
 interface Credentials {
   address: AuthEntryAddress | null;

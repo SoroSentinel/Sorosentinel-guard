@@ -4,6 +4,7 @@ All notable changes to this repository. Versions follow [Semantic Versioning](ht
 
 ## [Unreleased]
 
+- Fixed: every contract inside a transaction's authorization entries is looked up, at any depth, not only the contract it calls. An authorization too large to read, or one that creates a contract, leaves `NC-COUNTERPARTY-SIGNALS`.
 - Fixed: `createClaimableBalance` now shows who can claim the balance (`create_claimable_balance`, with each claimant and whether the claim has conditions). Claimants are looked up like any other counterparty and checked against the address book; before, only the sender's loss was shown.
 - Fixed: account merges, claims and clawbacks of claimable balances, liquidity-pool deposits and withdrawals, and revoked sponsorship of a claimable balance now carry `NC-OPERATION-EFFECTS` and are `partial`. Their asset or amount is only on the ledger, and the result printed `not_checked` for it while its status said every check ran.
 - Fixed: an account or contract that a verified snapshot (or Intel's API) does not name no longer counts as checked. Intel's detectors cover assets only so far, so a transaction that names another account or a contract carries `NC-COUNTERPARTY-SIGNALS` and is `partial`; before, a payment to an unknown account could read `no_issues_found`.

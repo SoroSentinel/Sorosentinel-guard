@@ -1,10 +1,11 @@
 // What a status claims was checked. `no_issues_found` and `findings_present`
 // say every check ran, so anything Guard could not look at must stop them.
-import { Account, Asset, Claimant, Keypair, Memo, Networks, Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
+import { Account, Address, Asset, Claimant, Keypair, Memo, Networks, Operation, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
 import { describe, expect, it } from "vitest";
 
 import { analyze, analyzeAsync, canonicalKey, snapshotHash, snapshotPayload } from "../src/index.ts";
 import type { AnalysisResult, AnalyzeContext, Snapshot } from "../src/index.ts";
+import { MAX_INVOCATION_DEPTH } from "../src/decode/auth-entry.ts";
 
 // Same fixed test-only keys as scripts/gen-fixtures.ts.
 const key = (b: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(b));
@@ -13,6 +14,9 @@ const OTHER = key(2).publicKey();
 const ISSUER = key(3).publicKey();
 const FEE_PAYER = key(4).publicKey();
 const SNAPSHOT_KEY = key(7);
+const contractId = (b: number) => StrKey.encodeContract(new Uint8Array(32).fill(b));
+const ROOT = contractId(7);
+const NESTED = contractId(8);
 const BALANCE_ID = `00000000${"22".repeat(32)}`;
 const POOL_ID = "33".repeat(32);
 
@@ -176,5 +180,44 @@ describe("counterparties Intel has no data about", () => {
     expect(paid.status).toBe("partial");
     const trusted = await analyzeAsync(build(Operation.changeTrust({ asset: new Asset("USDC", ISSUER) })).toXDR(), ctx);
     expect(trusted.status).toBe("no_issues_found");
+  });
+});
+
+// ---- contract calls ----
+
+const call = (contract: string, name = "deposit") =>
+  new xdr.InvokeContractArgs({ contractAddress: new Address(contract).toScAddress(), functionName: name, args: [] });
+
+const node = (contract: string, subInvocations: xdr.SorobanAuthorizedInvocation[] = []) =>
+  new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call(contract)),
+    subInvocations,
+  });
+
+const entry = (rootInvocation: xdr.SorobanAuthorizedInvocation) =>
+  new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation });
+
+const invoke = (...auth: xdr.SorobanAuthorizationEntry[]) =>
+  Operation.invokeHostFunction({ func: xdr.HostFunction.hostFunctionTypeInvokeContract(call(ROOT)), auth });
+
+describe("contracts inside an authorization", () => {
+  const flaggedKeys = (r: AnalysisResult) => r.findings.filter((f) => f.code === "G-CONTRACT-FLAGGED").map((f) => f.facts["key"]);
+
+  it("a contract the signature authorizes below the called one is looked up", () => {
+    const r = run(invoke(entry(node(ROOT, [node(contractId(9), [node(NESTED)])]))), [["contract", NESTED]]);
+    expect(flaggedKeys(r)).toEqual([NESTED]);
+  });
+
+  it("every authorization entry is read, not only the first", () => {
+    const r = run(invoke(entry(node(ROOT)), entry(node(NESTED))), [["contract", NESTED]]);
+    expect(flaggedKeys(r)).toEqual([NESTED]);
+  });
+
+  it("a tree too deep to read is reported as unchecked and hides nothing already found", () => {
+    let deep = node(contractId(9));
+    for (let i = 0; i < MAX_INVOCATION_DEPTH + 1; i++) deep = node(contractId(9), [deep]);
+    const r = run(invoke(entry(node(NESTED)), entry(deep)), [["contract", NESTED]]);
+    expect(flaggedKeys(r)).toEqual([NESTED]);
+    expect(r.notChecked).toContain(COUNTERPARTIES);
   });
 });
